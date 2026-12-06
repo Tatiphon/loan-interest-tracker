@@ -211,6 +211,14 @@ async function callAPI(action, payload = {}, options = {}) {
     if (err.name === 'AbortError') {
       throw new Error('การเชื่อมต่อหมดเวลา กรุณาลองใหม่อีกครั้ง');
     }
+    if (err instanceof TypeError || String(err.message).includes('Failed to fetch')) {
+      throw new Error(
+        'ไม่สามารถเชื่อมต่อ Google Apps Script ได้ (Failed to fetch) กรุณาตรวจสอบ: ' +
+        '1) URL ต้องลงท้ายด้วย /exec (ไม่ใช่ /dev) ' +
+        '2) การ Deploy ใน Apps Script ต้องตั้งค่า Execute as: Me และ Who has access: Anyone (ทุกคน) ' +
+        '3) ลองเปิดลิงก์ /exec ในแท็บใหม่เพื่อกดอนุญาตสิทธิ์ (Authorize) ให้เรียบร้อย'
+      );
+    }
     throw err;
   } finally {
     clearTimeout(timer);

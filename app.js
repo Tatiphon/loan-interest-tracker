@@ -13,7 +13,7 @@ let appState = {
 };
 
 const now = new Date();
-const todayStr = now.toISOString().slice(0, 10);
+const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 const defaultThaiPeriod = `${now.getFullYear() + 543}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 
 document.getElementById('txDate').value = todayStr;
@@ -45,6 +45,63 @@ function escapeHtml(str) {
 
 function fmtNum(n) {
   return Number(n || 0).toLocaleString('th-TH', { maximumFractionDigits: 2 });
+}
+
+const TH_MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+
+/** แปลง 'YYYY-MM-DD' (ค.ศ. หรือ พ.ศ.) เป็น {y,m,d} ค.ศ. */
+function parseYmd(str) {
+  const m = String(str || '').match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (!m) return null;
+  let y = Number(m[1]);
+  if (y > 2400) y -= 543;
+  return { y, m: Number(m[2]), d: Number(m[3]) };
+}
+
+function ymdKey(p) {
+  return p.y * 10000 + p.m * 100 + p.d;
+}
+
+function fmtDateTh(str) {
+  const p = parseYmd(str);
+  if (!p) return str || '-';
+  return `${p.d} ${TH_MONTHS[p.m - 1]} ${p.y + 543}`;
+}
+
+function fmtPeriodTh(period) {
+  const m = String(period || '').match(/^(\d{4})-(\d{1,2})/);
+  if (!m) return period || '-';
+  return `${TH_MONTHS[Number(m[2]) - 1]} ${m[1]}`;
+}
+
+/** งวดครบกำหนดแรกที่ "หลัง" วันที่คืนเงินต้น (ดอกเบี้ยใหม่เริ่มมีผลตั้งแต่งวดนี้) */
+function nextDueAfter(dueDay, ymdStr) {
+  const p = parseYmd(ymdStr);
+  if (!p) return null;
+  const clamp = (y, m) => Math.min(dueDay, new Date(y, m, 0).getDate());
+  let y = p.y;
+  let m = p.m;
+  let d = clamp(y, m);
+  if (d <= p.d) {
+    m += 1;
+    if (m > 12) { m = 1; y += 1; }
+    d = clamp(y, m);
+  }
+  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+function periodFromDate(ymdStr) {
+  const p = parseYmd(ymdStr);
+  if (!p) return defaultThaiPeriod;
+  return `${p.y + 543}-${String(p.m).padStart(2, '0')}`;
+}
+
+function stripTxNoteTags(note) {
+  return String(note || '').replace(/\s*\[(โดย|แก้ไขโดย)[^\]]*\]/g, '').trim();
+}
+
+function firstUnpaidInstallment(loan) {
+  return (loan.schedule || []).find(x => x.status !== 'PAID') || null;
 }
 
 function togglePasswordVisibility(inputId, btnId) {
@@ -229,11 +286,59 @@ function suggestTxAmount() {
   const loanId = document.getElementById('txLoanId').value;
   const txType = document.getElementById('txType').value;
   const loan = appState.loans.find(l => l.id === loanId);
-  if (!loan) return;
+  if (!loan) { updateTxPreview(); return; }
 
-  if (txType === 'INTEREST' && loan.currentMonthlyInterest > 0) {
-    document.getElementById('txAmount').value = loan.currentMonthlyInterest;
+  if (txType === 'INTEREST') {
+    const next = firstUnpaidInstallment(loan);
+    if (next) {
+      document.getElementById('txAmount').value = Math.round((next.interest - next.received) * 100) / 100;
+      document.getElementById('txPeriod').value = next.period;
+    } else if (loan.currentMonthlyInterest > 0) {
+      document.getElementById('txAmount').value = loan.currentMonthlyInterest;
+      document.getElementById('txPeriod').value = appState.currentPeriod || defaultThaiPeriod;
+    }
+  } else {
+    document.getElementById('txPeriod').value = periodFromDate(document.getElementById('txDate').value);
   }
+  updateTxPreview();
+}
+
+function updateTxPreview() {
+  const box = document.getElementById('txPreview');
+  if (!box) return;
+  const loan = appState.loans.find(l => l.id === document.getElementById('txLoanId').value);
+  const txType = document.getElementById('txType').value;
+  const amount = Number(document.getElementById('txAmount').value) || 0;
+  const date = document.getElementById('txDate').value;
+  if (!loan) { box.classList.add('hidden'); return; }
+
+  let html = '';
+  let cls = 'bg-slate-50 border-slate-200 text-slate-700';
+  if (txType === 'REPAYMENT') {
+    const newBalance = loan.balance - amount;
+    if (amount > loan.balance + 0.005) {
+      cls = 'bg-rose-50 border-rose-200 text-rose-700';
+      html = `ยอดคืนเกินเงินต้นคงเหลือ (${fmtNum(loan.balance)} บาท)`;
+    } else if (amount > 0) {
+      const nextDue = nextDueAfter(loan.dueDay, date);
+      cls = 'bg-blue-50 border-blue-200 text-blue-800';
+      html = newBalance <= 0
+        ? `เงินต้นคงเหลือใหม่ = <b>0</b> บาท → สัญญาจะถูกปิดยอดอัตโนมัติ (ดอกเบี้ยถึงงวดก่อน ${escapeHtml(fmtDateTh(date))} ยังคิดตามเดิม)`
+        : `เงินต้นคงเหลือใหม่ = <b>${fmtNum(newBalance)}</b> บาท → ดอกเบี้ยใหม่ = <b>${fmtNum(newBalance * loan.monthlyRate)}</b> บาท/เดือน เริ่มคิดตั้งแต่งวด <b>${escapeHtml(fmtDateTh(nextDue))}</b>`;
+    } else {
+      html = `เงินต้นคงเหลือปัจจุบัน ${fmtNum(loan.balance)} บาท (ดอกเบี้ย ${fmtNum(loan.currentMonthlyInterest)} บาท/เดือน)`;
+    }
+  } else {
+    const period = document.getElementById('txPeriod').value.trim();
+    const inst = (loan.schedule || []).find(x => x.period === period);
+    if (inst) {
+      html = `งวด ${escapeHtml(fmtPeriodTh(inst.period))} ครบกำหนด ${escapeHtml(fmtDateTh(inst.dueDate))}: ฐานเงินต้น ${fmtNum(inst.principalBase)} → ดอกเบี้ย <b>${fmtNum(inst.interest)}</b> บาท (รับแล้ว ${fmtNum(inst.received)} บาท)`;
+    } else {
+      html = 'งวดที่เลือกยังไม่มีในตารางดอกเบี้ยของสัญญานี้ (ยังไม่ถึงกำหนดหรือเกินช่วงสัญญา)';
+    }
+  }
+  box.className = `text-xs rounded-lg border px-3 py-2 ${cls}`;
+  box.innerHTML = html;
 }
 
 function renderDueAlerts() {
@@ -295,8 +400,7 @@ function renderDueAlerts() {
     btn.addEventListener('click', () => {
       document.getElementById('txLoanId').value = item.id;
       document.getElementById('txType').value = 'INTEREST';
-      document.getElementById('txAmount').value = item.currentMonthlyInterest;
-      document.getElementById('txPeriod').value = currentPeriod;
+      suggestTxAmount();
       document.getElementById('txForm').scrollIntoView({ behavior: 'smooth', block: 'center' });
     });
 
@@ -333,14 +437,31 @@ function renderLoanTable() {
       { text: item.contractName, cls: 'p-3 font-medium' },
       { text: fmtNum(item.balance), cls: 'p-3 text-right' },
       { text: fmtNum(item.currentMonthlyInterest), cls: 'p-3 text-right' },
-      { text: fmtNum(item.interestReceived), cls: 'p-3 text-right' },
       { text: `วันที่ ${item.dueDay}`, cls: 'p-3 text-center text-xs text-slate-600' }
     ];
-    cells.forEach(c => {
+    cells.forEach((c, idx) => {
       const td = document.createElement('td');
       td.className = c.cls;
       td.textContent = c.text;
       tr.appendChild(td);
+      if (idx === 3) {
+        const tdInt = document.createElement('td');
+        tdInt.className = 'p-3 text-right';
+        const main = document.createElement('div');
+        main.className = 'font-semibold text-indigo-700';
+        main.textContent = fmtNum(item.interestAccrued);
+        const sub = document.createElement('div');
+        sub.className = 'text-[11px] text-slate-500';
+        sub.textContent = `${item.installmentCount} งวด · รับแล้ว ${fmtNum(item.interestReceived)}`;
+        tdInt.append(main, sub);
+        if (item.interestOutstanding > 0.005) {
+          const out = document.createElement('div');
+          out.className = 'text-[11px] text-rose-600';
+          out.textContent = `ค้างรับ ${fmtNum(item.interestOutstanding)}`;
+          tdInt.appendChild(out);
+        }
+        tr.appendChild(tdInt);
+      }
     });
 
     const tdStatus = document.createElement('td');
@@ -360,11 +481,7 @@ function renderLoanTable() {
     btnHistory.type = 'button';
     btnHistory.className = 'text-xs px-2 py-1 rounded border border-blue-200 text-blue-700 hover:bg-blue-50';
     btnHistory.textContent = 'ดูประวัติ';
-    btnHistory.addEventListener('click', () => {
-      document.getElementById('filterTxLoan').value = item.id;
-      renderTransactionTable();
-      document.getElementById('txTableBody').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    });
+    btnHistory.addEventListener('click', () => openLoanHistory(item.id));
     wrap.appendChild(btnHistory);
 
     if (adminMode) {
@@ -417,10 +534,10 @@ function renderTransactionTable() {
     const tr = document.createElement('tr');
     const typeLabel = t.txType === 'REPAYMENT' ? 'คืนเงินต้น' : 'รับดอกเบี้ย';
     [
-      { text: t.txDate, cls: 'p-3 whitespace-nowrap' },
+      { text: fmtDateTh(t.txDate), cls: 'p-3 whitespace-nowrap' },
       { text: t.loanId, cls: 'p-3 font-mono text-xs' },
       { text: typeLabel, cls: `p-3 font-medium ${t.txType === 'REPAYMENT' ? 'text-blue-700' : 'text-emerald-700'}` },
-      { text: t.periodMonth || '-', cls: 'p-3' },
+      { text: t.periodMonth ? fmtPeriodTh(t.periodMonth) : '-', cls: 'p-3 whitespace-nowrap' },
       { text: fmtNum(t.amount), cls: 'p-3 text-right font-semibold' },
       { text: t.note || '-', cls: 'p-3 text-slate-500' }
     ].forEach(c => {
@@ -432,7 +549,13 @@ function renderTransactionTable() {
 
     if (adminMode) {
       const tdAct = document.createElement('td');
-      tdAct.className = 'p-3 text-center';
+      tdAct.className = 'p-3 text-center whitespace-nowrap';
+      const btnEdit = document.createElement('button');
+      btnEdit.type = 'button';
+      btnEdit.className = 'text-xs px-2 py-1 mr-1 rounded border border-blue-200 text-blue-700 hover:bg-blue-50';
+      btnEdit.textContent = 'แก้ไข';
+      btnEdit.addEventListener('click', () => openEditTxModal(t));
+      tdAct.appendChild(btnEdit);
       const btnDel = document.createElement('button');
       btnDel.type = 'button';
       btnDel.className = 'text-xs px-2 py-1 rounded border border-rose-200 text-rose-600 hover:bg-rose-50';
@@ -613,12 +736,15 @@ function renderAll(data) {
   const loans = appState.loans;
   const totalBal = loans.reduce((s, x) => s + Number(x.balance || 0), 0);
   const totalMonthInt = loans.reduce((s, x) => s + Number(x.currentMonthlyInterest || 0), 0);
+  const totalAccInt = loans.reduce((s, x) => s + Number(x.interestAccrued || 0), 0);
   const totalRecInt = loans.reduce((s, x) => s + Number(x.interestReceived || 0), 0);
+  const totalOutInt = loans.reduce((s, x) => s + Number(x.interestOutstanding || 0), 0);
   const activeCount = loans.filter(x => x.status === 'ACTIVE').length;
 
   document.getElementById('kpiBalance').textContent = `${fmtNum(totalBal)} บาท`;
   document.getElementById('kpiMonthlyInt').textContent = `${fmtNum(totalMonthInt)} บาท`;
-  document.getElementById('kpiReceivedInt').textContent = `${fmtNum(totalRecInt)} บาท`;
+  document.getElementById('kpiReceivedInt').textContent = `${fmtNum(totalAccInt)} บาท`;
+  document.getElementById('kpiReceivedSub').textContent = `บันทึกรับจริง ${fmtNum(totalRecInt)} · ค้างรับ ${fmtNum(totalOutInt)} บาท`;
   document.getElementById('kpiActiveCount').textContent = `${activeCount} สัญญา`;
 
   const select = document.getElementById('txLoanId');
@@ -720,6 +846,207 @@ async function toggleStatus(loanId, nextStatus) {
     await loadDashboard();
   } catch (err) {
     Swal.fire({ icon: 'error', title: 'อัปเดตไม่สำเร็จ', text: escapeHtml(err.message) });
+  }
+}
+
+function openLoanHistory(loanId) {
+  const loan = appState.loans.find(l => l.id === loanId);
+  if (!loan) return;
+  const schedule = loan.schedule || [];
+  const txs = appState.transactions.filter(t => t.loanId === loanId);
+  const repayments = txs.filter(t => t.txType === 'REPAYMENT')
+    .sort((a, b) => ymdKey(parseYmd(a.txDate) || { y: 0, m: 0, d: 0 }) - ymdKey(parseYmd(b.txDate) || { y: 0, m: 0, d: 0 }));
+
+  // ช่วงเงินต้น: จัดกลุ่มงวดที่ฐานเงินต้นเท่ากัน
+  const segments = [];
+  schedule.forEach(x => {
+    const last = segments[segments.length - 1];
+    if (last && last.base === x.principalBase) {
+      last.to = x.period;
+      last.count += 1;
+      last.sum += x.interest;
+    } else {
+      segments.push({ base: x.principalBase, from: x.period, to: x.period, count: 1, sum: x.interest });
+    }
+  });
+
+  const statusBadge = st => {
+    const map = {
+      PAID: ['bg-emerald-100 text-emerald-800', 'รับแล้ว'],
+      PARTIAL: ['bg-amber-100 text-amber-800', 'รับบางส่วน'],
+      UNPAID: ['bg-rose-100 text-rose-700', 'ยังไม่รับ']
+    };
+    const [c, t] = map[st] || map.UNPAID;
+    return `<span class="px-2 py-0.5 rounded-full text-[11px] font-medium ${c}">${t}</span>`;
+  };
+
+  const stat = (label, value, cls) => `
+    <div class="bg-slate-50 rounded-lg p-2">
+      <div class="text-[11px] text-slate-500">${label}</div>
+      <div class="font-bold ${cls || 'text-slate-800'}">${value}</div>
+    </div>`;
+
+  const segHtml = segments.length
+    ? segments.map(g => `<tr>
+        <td class="p-1.5">${escapeHtml(fmtPeriodTh(g.from))}${g.from !== g.to ? ' - ' + escapeHtml(fmtPeriodTh(g.to)) : ''}</td>
+        <td class="p-1.5 text-right">${fmtNum(g.base)}</td>
+        <td class="p-1.5 text-right">${fmtNum(g.base * loan.monthlyRate)}</td>
+        <td class="p-1.5 text-center">${g.count}</td>
+        <td class="p-1.5 text-right font-semibold">${fmtNum(g.sum)}</td></tr>`).join('')
+    : '<tr><td colspan="5" class="p-3 text-center text-slate-400">ยังไม่มีงวดดอกเบี้ยที่ถึงกำหนด</td></tr>';
+
+  const instHtml = schedule.length
+    ? schedule.map(x => `<tr>
+        <td class="p-1.5">${escapeHtml(fmtPeriodTh(x.period))}</td>
+        <td class="p-1.5 whitespace-nowrap">${escapeHtml(fmtDateTh(x.dueDate))}</td>
+        <td class="p-1.5 text-right">${fmtNum(x.principalBase)}</td>
+        <td class="p-1.5 text-right">${fmtNum(x.interest)}</td>
+        <td class="p-1.5 text-right">${fmtNum(x.received)}</td>
+        <td class="p-1.5 text-center">${statusBadge(x.status)}</td>
+        <td class="p-1.5 text-center">${x.status !== 'PAID' && loan.status === 'ACTIVE'
+          ? `<button type="button" data-pay-period="${escapeHtml(x.period)}" class="text-[11px] px-2 py-0.5 rounded border border-blue-200 text-blue-700 hover:bg-blue-50">บันทึกรับ</button>`
+          : ''}</td></tr>`).join('')
+    : '<tr><td colspan="7" class="p-3 text-center text-slate-400">ยังไม่มีงวดดอกเบี้ย</td></tr>';
+
+  const txHtml = txs.length
+    ? txs.map(t => `<tr>
+        <td class="p-1.5 whitespace-nowrap">${escapeHtml(fmtDateTh(t.txDate))}</td>
+        <td class="p-1.5 font-medium ${t.txType === 'REPAYMENT' ? 'text-blue-700' : 'text-emerald-700'}">${t.txType === 'REPAYMENT' ? 'คืนเงินต้น' : 'รับดอกเบี้ย'}</td>
+        <td class="p-1.5">${escapeHtml(t.periodMonth ? fmtPeriodTh(t.periodMonth) : '-')}</td>
+        <td class="p-1.5 text-right font-semibold">${fmtNum(t.amount)}</td>
+        <td class="p-1.5 text-slate-500">${escapeHtml(t.note || '-')}</td></tr>`).join('')
+    : '<tr><td colspan="5" class="p-3 text-center text-slate-400">ยังไม่มีรายการบันทึกรับดอกเบี้ย/คืนเงินต้นของสัญญานี้</td></tr>';
+
+  const th = 'p-1.5 font-medium';
+  Swal.fire({
+    title: escapeHtml(loan.contractName),
+    width: 900,
+    showConfirmButton: true,
+    confirmButtonText: 'ปิด',
+    html: `
+      <div class="text-left text-xs space-y-4">
+        <div class="text-slate-500">${escapeHtml(loan.id)} · เริ่มสัญญา ${escapeHtml(fmtDateTh(loan.startDate))} · ครบกำหนดทุกวันที่ ${loan.dueDay} · ดอกเบี้ย ${(loan.monthlyRate * 100).toFixed(2)}%/เดือน · ${loan.status === 'CLOSED' ? 'ปิดยอดแล้ว' : 'กำลังดำเนินการ'}</div>
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-2">
+          ${stat('เงินต้นเริ่มต้น', fmtNum(loan.principal))}
+          ${stat('คืนเงินต้นแล้ว', fmtNum(loan.repaid), 'text-blue-700')}
+          ${stat('เงินต้นคงเหลือ', fmtNum(loan.balance), 'text-blue-700')}
+          ${stat('ดอกเบี้ย/เดือน (ปัจจุบัน)', fmtNum(loan.currentMonthlyInterest), 'text-emerald-700')}
+          ${stat(`ดอกเบี้ยตามสัญญาสะสม (${loan.installmentCount} งวด)`, fmtNum(loan.interestAccrued), 'text-indigo-700')}
+          ${stat('บันทึกรับจริง', fmtNum(loan.interestReceived), 'text-emerald-700')}
+          ${stat('ค้างรับ', fmtNum(loan.interestOutstanding), loan.interestOutstanding > 0.005 ? 'text-rose-600' : 'text-slate-800')}
+          ${stat('คืนเงินต้น (ครั้ง)', String(repayments.length))}
+        </div>
+
+        <div>
+          <div class="font-bold text-slate-800 mb-1">ช่วงเงินต้น / อัตราดอกเบี้ยที่ปรับตามการคืนเงินต้น</div>
+          <table class="w-full"><thead class="bg-slate-50 text-slate-600"><tr>
+            <th class="${th}">ช่วงงวด</th><th class="${th} text-right">เงินต้นฐานคิด</th><th class="${th} text-right">ดอกเบี้ย/เดือน</th><th class="${th} text-center">จำนวนงวด</th><th class="${th} text-right">รวมดอกเบี้ย</th>
+          </tr></thead><tbody class="divide-y">${segHtml}</tbody></table>
+        </div>
+
+        <div>
+          <div class="font-bold text-slate-800 mb-1">ตารางงวดดอกเบี้ย</div>
+          <div class="max-h-60 overflow-y-auto border rounded">
+            <table class="w-full"><thead class="bg-slate-50 text-slate-600 sticky top-0"><tr>
+              <th class="${th}">งวด</th><th class="${th}">ครบกำหนด</th><th class="${th} text-right">เงินต้นฐานคิด</th><th class="${th} text-right">ดอกเบี้ย</th><th class="${th} text-right">รับแล้ว</th><th class="${th} text-center">สถานะ</th><th class="${th}"></th>
+            </tr></thead><tbody class="divide-y">${instHtml}</tbody></table>
+          </div>
+        </div>
+
+        <div>
+          <div class="font-bold text-slate-800 mb-1">ประวัติการรับดอกเบี้ยและคืนเงินต้น</div>
+          <div class="max-h-48 overflow-y-auto border rounded">
+            <table class="w-full"><thead class="bg-slate-50 text-slate-600 sticky top-0"><tr>
+              <th class="${th}">วันที่</th><th class="${th}">ประเภท</th><th class="${th}">งวด</th><th class="${th} text-right">ยอดเงิน</th><th class="${th}">หมายเหตุ</th>
+            </tr></thead><tbody class="divide-y">${txHtml}</tbody></table>
+          </div>
+        </div>
+      </div>`,
+    didOpen: (popup) => {
+      popup.querySelectorAll('[data-pay-period]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const period = btn.getAttribute('data-pay-period');
+          const inst = schedule.find(x => x.period === period);
+          Swal.close();
+          switchTab('dashboard');
+          document.getElementById('txLoanId').value = loan.id;
+          document.getElementById('txType').value = 'INTEREST';
+          if (inst) {
+            document.getElementById('txAmount').value = Math.round((inst.interest - inst.received) * 100) / 100;
+            document.getElementById('txPeriod').value = inst.period;
+          }
+          updateTxPreview();
+          document.getElementById('txForm').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+      });
+    }
+  });
+}
+
+async function openEditTxModal(tx) {
+  const { value: v } = await Swal.fire({
+    title: `แก้ไขรายการ ${escapeHtml(tx.id)}`,
+    html: `
+      <div class="text-left space-y-3 text-sm">
+        <div class="text-xs text-slate-500">สัญญา ${escapeHtml(tx.loanId)} — การแก้ไขยอดคืนเงินต้นหรือวันที่ จะคำนวณดอกเบี้ยและตารางสรุปใหม่อัตโนมัติ</div>
+        <div>
+          <label class="block text-xs font-medium mb-1">ประเภทรายการ</label>
+          <select id="swalTxType" class="w-full border rounded-lg px-3 py-2">
+            <option value="INTEREST" ${tx.txType === 'INTEREST' ? 'selected' : ''}>รับดอกเบี้ยรายเดือน</option>
+            <option value="REPAYMENT" ${tx.txType === 'REPAYMENT' ? 'selected' : ''}>รับคืนเงินต้น</option>
+          </select>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium mb-1">ยอดเงิน (บาท)</label>
+            <input id="swalTxAmount" type="number" step="0.01" min="0.01" value="${escapeHtml(tx.amount)}" class="w-full border rounded-lg px-3 py-2" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium mb-1">วันที่</label>
+            <input id="swalTxDate" type="date" value="${escapeHtml(tx.txDate)}" class="w-full border rounded-lg px-3 py-2" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-medium mb-1">งวดเดือน/ปี (เช่น 2569-12)</label>
+          <input id="swalTxPeriod" type="text" value="${escapeHtml(tx.periodMonth)}" class="w-full border rounded-lg px-3 py-2" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium mb-1">หมายเหตุ</label>
+          <input id="swalTxNote" type="text" value="${escapeHtml(stripTxNoteTags(tx.note))}" class="w-full border rounded-lg px-3 py-2" />
+        </div>
+      </div>`,
+    showCancelButton: true,
+    confirmButtonText: 'บันทึกการแก้ไข',
+    cancelButtonText: 'ยกเลิก',
+    preConfirm: () => {
+      const amount = Number(document.getElementById('swalTxAmount').value);
+      const txDate = document.getElementById('swalTxDate').value;
+      if (!Number.isFinite(amount) || amount <= 0) {
+        Swal.showValidationMessage('กรุณาระบุยอดเงินมากกว่า 0');
+        return false;
+      }
+      if (!txDate) {
+        Swal.showValidationMessage('กรุณาระบุวันที่');
+        return false;
+      }
+      return {
+        txId: tx.id,
+        txType: document.getElementById('swalTxType').value,
+        amount,
+        txDate,
+        periodMonth: document.getElementById('swalTxPeriod').value.trim(),
+        note: document.getElementById('swalTxNote').value.trim()
+      };
+    }
+  });
+  if (!v) return;
+
+  try {
+    const res = await callAPI('updateTransaction', v);
+    await Swal.fire({ icon: 'success', title: 'แก้ไขสำเร็จ', text: res.message });
+    await loadDashboard();
+  } catch (err) {
+    Swal.fire({ icon: 'error', title: 'แก้ไขไม่สำเร็จ', text: err.message });
   }
 }
 
@@ -1140,6 +1467,21 @@ document.getElementById('btnAddUserModal').addEventListener('click', openAddUser
 
 document.getElementById('txLoanId').addEventListener('change', suggestTxAmount);
 document.getElementById('txType').addEventListener('change', suggestTxAmount);
+document.getElementById('txDate').addEventListener('change', () => {
+  if (document.getElementById('txType').value === 'REPAYMENT') {
+    document.getElementById('txPeriod').value = periodFromDate(document.getElementById('txDate').value);
+  }
+  updateTxPreview();
+});
+document.getElementById('txAmount').addEventListener('input', updateTxPreview);
+document.getElementById('txPeriod').addEventListener('input', updateTxPreview);
+
+document.getElementById('btnClearTxFilter').addEventListener('click', () => {
+  document.getElementById('filterTxLoan').value = 'ALL';
+  document.getElementById('filterTxType').value = 'ALL';
+  document.getElementById('filterTxSearch').value = '';
+  renderTransactionTable();
+});
 
 document.getElementById('filterLoanStatus').addEventListener('change', renderLoanTable);
 document.getElementById('filterTxLoan').addEventListener('change', renderTransactionTable);
@@ -1152,8 +1494,8 @@ document.getElementById('btnSeedDemo').addEventListener('click', () => initDatab
 document.getElementById('btnExportLoans').addEventListener('click', () => {
   downloadCsv(
     `loans_${getActiveEnv()}_${todayStr}.csv`,
-    ['ID', 'ContractName', 'Principal', 'MonthlyRate', 'DueDay', 'StartDate', 'Repaid', 'Balance', 'MonthlyInterest', 'InterestReceived', 'Status'],
-    appState.loans.map(l => [l.id, l.contractName, l.principal, l.monthlyRate, l.dueDay, l.startDate, l.repaid, l.balance, l.currentMonthlyInterest, l.interestReceived, l.status])
+    ['ID', 'ContractName', 'Principal', 'MonthlyRate', 'DueDay', 'StartDate', 'Repaid', 'Balance', 'MonthlyInterest', 'InterestAccrued', 'InterestReceived', 'InterestOutstanding', 'InstallmentCount', 'Status'],
+    appState.loans.map(l => [l.id, l.contractName, l.principal, l.monthlyRate, l.dueDay, l.startDate, l.repaid, l.balance, l.currentMonthlyInterest, l.interestAccrued, l.interestReceived, l.interestOutstanding, l.installmentCount, l.status])
   );
 });
 
@@ -1181,7 +1523,13 @@ document.getElementById('txForm').addEventListener('submit', async (e) => {
       refCode: document.getElementById('txNote').value.trim()
     };
     const res = await callAPI('addTransaction', payload);
-    await Swal.fire({ icon: 'success', title: 'บันทึกสำเร็จ', text: res.message });
+    await Swal.fire({
+      icon: 'success',
+      title: 'บันทึกสำเร็จ',
+      text: payload.txType === 'REPAYMENT'
+        ? `${res.message} (ระบบคำนวณเงินต้นคงเหลือและดอกเบี้ยใหม่แล้ว)`
+        : res.message
+    });
     document.getElementById('txAmount').value = '';
     document.getElementById('txNote').value = '';
     await loadDashboard();

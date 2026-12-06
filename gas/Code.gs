@@ -5,6 +5,7 @@
  * - ระบบ Login (Username + Salted SHA-256 Password) และ Session Token (CacheService)
  * - Role-Based Access Control (ADMIN / USER) และ Master API Token
  * - ตรวจสอบการเชื่อมต่อ Google Sheets จริง (checkConnection)
+ * - ตารางงวดดอกเบี้ย (schedule) คำนวณตามยอดคืนเงินต้นแต่ละช่วงวันที่ + แก้ไขรายการ (updateTransaction)
  * - จัดการผู้ใช้งานและรหัสผ่าน (getUsers, addUser, updateUser, resetUserPassword, deleteUser)
  * - CRUD สัญญาเงินกู้ & ธุรกรรม + ป้องกัน Formula Injection + LockService
  */
@@ -23,6 +24,7 @@ const ALLOWED_POST_ACTIONS = [
   'deleteLoan',
   'updateLoanStatus',
   'addTransaction',
+  'updateTransaction',
   'deleteTransaction',
   'initDatabase'
 ];
@@ -300,6 +302,11 @@ function doPost(e) {
       case 'addTransaction':
         result = handleAddTransaction_(cfg.sheetId, cfg.envTag, payload, auth);
         message = 'บันทึกรายการรับเงินเรียบร้อยแล้ว';
+        break;
+      case 'updateTransaction':
+        requireAdmin_(auth);
+        result = handleUpdateTransaction_(cfg.sheetId, cfg.envTag, payload, auth);
+        message = 'แก้ไขรายการธุรกรรมและคำนวณดอกเบี้ยใหม่เรียบร้อยแล้ว';
         break;
       case 'deleteTransaction':
         requireAdmin_(auth);
@@ -597,6 +604,144 @@ function handleCheckConnection_(sheetId, envTag) {
   };
 }
 
+/* ==================== DATE & SCHEDULE HELPERS ==================== */
+
+function pad2_(n) {
+  return (n < 10 ? '0' : '') + n;
+}
+
+function daysInMonth_(y, m) {
+  return new Date(y, m, 0).getDate();
+}
+
+/**
+ * แปลงค่าวันที่ (Date จาก Sheets / สตริง YYYY-MM-DD แบบ ค.ศ. หรือ พ.ศ.) เป็น {y,m,d} (ค.ศ.)
+ * ปี > 2400 ถือเป็น พ.ศ. และหัก 543
+ */
+function parseFlexDate_(val) {
+  if (val === null || val === undefined || val === '') return null;
+  let s;
+  if (val instanceof Date) {
+    s = Utilities.formatDate(val, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  } else {
+    s = String(val).trim();
+  }
+  const m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (!m) return null;
+  let y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  if (y > 2400) y -= 543;
+  return { y, m: mo, d };
+}
+
+function dateKey_(dt) {
+  return dt.y * 10000 + dt.m * 100 + dt.d;
+}
+
+function ymdString_(dt) {
+  return `${dt.y}-${pad2_(dt.m)}-${pad2_(dt.d)}`;
+}
+
+/** แปลงงวดเดือนเป็นรูปแบบ พ.ศ. 'YYYY-MM' เสมอ (รองรับ Date และสตริง) */
+function normPeriod_(val) {
+  if (val === null || val === undefined || val === '') return '';
+  let s;
+  if (val instanceof Date) {
+    s = Utilities.formatDate(val, Session.getScriptTimeZone(), 'yyyy-MM');
+  } else {
+    s = String(val).trim();
+  }
+  const m = s.match(/^(\d{4})-(\d{1,2})/);
+  if (!m) return s;
+  let y = Number(m[1]);
+  if (y < 2400) y += 543;
+  return `${y}-${pad2_(Number(m[2]))}`;
+}
+
+function getTodayParts_() {
+  const tz = Session.getScriptTimeZone();
+  const now = new Date();
+  return {
+    y: Number(Utilities.formatDate(now, tz, 'yyyy')),
+    m: Number(Utilities.formatDate(now, tz, 'MM')),
+    d: Number(Utilities.formatDate(now, tz, 'dd'))
+  };
+}
+
+/** บังคับคอลัมน์วันที่/งวดให้เป็นข้อความ เพื่อกัน Google Sheets แปลงเป็น Date อัตโนมัติ */
+function applyTextFormats_(loansSheet, txSheet) {
+  try {
+    if (loansSheet && loansSheet.getMaxRows() > 1) {
+      loansSheet.getRange(2, 6, loansSheet.getMaxRows() - 1, 1).setNumberFormat('@');
+    }
+    if (txSheet && txSheet.getMaxRows() > 1) {
+      txSheet.getRange(2, 5, txSheet.getMaxRows() - 1, 2).setNumberFormat('@');
+    }
+  } catch (e) {
+    console.warn('applyTextFormats_ failed:', e);
+  }
+}
+
+/**
+ * สร้างตารางงวดดอกเบี้ยของสัญญา
+ * - งวดแรก = เดือนถัดจากเดือนเริ่มสัญญา ตรงวันครบกำหนด (dueDay)
+ * - ฐานคิดดอกเบี้ย ณ วันครบกำหนด = เงินต้น - ยอดคืนเงินต้นที่ลงวันที่ "ก่อน" วันครบกำหนดนั้น
+ * - หยุดเมื่อฐาน <= 0 หรือเลยวันนี้ (สัญญา CLOSED หยุดที่วันที่ล่าสุดของรายการในสัญญา)
+ */
+function buildSchedule_(loan, loanTxs, status) {
+  const start = parseFlexDate_(loan.startDate);
+  if (!start) return [];
+  const today = getTodayParts_();
+  let limitKey = dateKey_(today);
+
+  const repayments = loanTxs
+    .filter(t => t.txType === 'REPAYMENT' && t.dateParts)
+    .map(t => ({ key: dateKey_(t.dateParts), amount: t.amount }));
+
+  if (status === 'CLOSED') {
+    const keys = loanTxs.filter(t => t.dateParts).map(t => dateKey_(t.dateParts));
+    if (!keys.length) return [];
+    limitKey = Math.min(limitKey, Math.max.apply(null, keys));
+  }
+
+  const interestTxs = loanTxs.filter(t => t.txType === 'INTEREST');
+  const schedule = [];
+  let y = start.y;
+  let m = start.m;
+  for (let i = 0; i < 600; i++) {
+    m += 1;
+    if (m > 12) { m = 1; y += 1; }
+    const d = Math.min(loan.dueDay, daysInMonth_(y, m));
+    const due = { y, m, d };
+    const dueKey = dateKey_(due);
+    if (dueKey > limitKey) break;
+
+    const repaidBefore = repayments
+      .filter(r => r.key < dueKey)
+      .reduce((s, r) => s + r.amount, 0);
+    const base = loan.principal - repaidBefore;
+    if (base <= 0) break;
+
+    const period = `${y + 543}-${pad2_(m)}`;
+    const interest = Math.round(base * loan.monthlyRate * 100) / 100;
+    const received = interestTxs
+      .filter(t => t.periodMonth === period)
+      .reduce((s, t) => s + t.amount, 0);
+    const status2 = received >= interest - 0.005 ? 'PAID' : (received > 0 ? 'PARTIAL' : 'UNPAID');
+    schedule.push({
+      period,
+      dueDate: ymdString_(due),
+      principalBase: base,
+      interest,
+      received,
+      status: status2
+    });
+  }
+  return schedule;
+}
+
 function getCurrentThaiPeriod_() {
   const now = new Date();
   const tz = Session.getScriptTimeZone();
@@ -618,7 +763,21 @@ function handleGetDashboard_(sheetId, envTag, auth) {
     ? txSheet.getRange(2, 1, txSheet.getLastRow() - 1, 9).getValues()
     : [];
 
-  const envTxs = txRows.filter(r => String(r[1]).toUpperCase() === envTag);
+  const envTxs = txRows
+    .filter(r => String(r[1]).toUpperCase() === envTag)
+    .map(r => {
+      const dateParts = parseFlexDate_(r[4]);
+      return {
+        id: String(r[0]),
+        loanId: String(r[2]),
+        txType: String(r[3]).toUpperCase(),
+        txDate: dateParts ? ymdString_(dateParts) : formatDateCell_(r[4]),
+        dateParts,
+        periodMonth: normPeriod_(r[5]),
+        amount: Number(r[6]) || 0,
+        note: String(r[7] || '')
+      };
+    });
   const currentPeriod = getCurrentThaiPeriod_();
 
   const loans = loanRows.map(r => {
@@ -626,19 +785,27 @@ function handleGetDashboard_(sheetId, envTag, auth) {
     const principal = Number(r[2]) || 0;
     const monthlyRate = Number(r[3]) || 0;
     const dueDay = Number(r[4]) || 1;
-    const repaid = envTxs
-      .filter(t => String(t[2]) === id && String(t[3]).toUpperCase() === 'REPAYMENT')
-      .reduce((sum, t) => sum + (Number(t[6]) || 0), 0);
-    const interestReceived = envTxs
-      .filter(t => String(t[2]) === id && String(t[3]).toUpperCase() === 'INTEREST')
-      .reduce((sum, t) => sum + (Number(t[6]) || 0), 0);
-    const paidThisPeriod = envTxs.some(
-      t => String(t[2]) === id &&
-        String(t[3]).toUpperCase() === 'INTEREST' &&
-        String(t[5]).trim() === currentPeriod
+    const status = String(r[6] || 'ACTIVE').toUpperCase();
+    const startParts = parseFlexDate_(r[5]);
+    const loanTxs = envTxs.filter(t => t.loanId === id);
+
+    const repaid = loanTxs
+      .filter(t => t.txType === 'REPAYMENT')
+      .reduce((sum, t) => sum + t.amount, 0);
+    const interestReceived = loanTxs
+      .filter(t => t.txType === 'INTEREST')
+      .reduce((sum, t) => sum + t.amount, 0);
+    const paidThisPeriod = loanTxs.some(
+      t => t.txType === 'INTEREST' && t.periodMonth === currentPeriod
     );
     const balance = Math.max(0, principal - repaid);
-    const status = String(r[6] || 'ACTIVE').toUpperCase();
+
+    const schedule = buildSchedule_(
+      { startDate: r[5], principal, monthlyRate, dueDay },
+      loanTxs,
+      status
+    );
+    const interestAccrued = schedule.reduce((s, x) => s + x.interest, 0);
 
     return {
       id,
@@ -646,27 +813,31 @@ function handleGetDashboard_(sheetId, envTag, auth) {
       principal,
       monthlyRate,
       dueDay,
-      startDate: formatDateCell_(r[5]),
+      startDate: startParts ? ymdString_(startParts) : formatDateCell_(r[5]),
       repaid,
       balance,
       currentMonthlyInterest: status === 'CLOSED' ? 0 : balance * monthlyRate,
+      interestAccrued,
       interestReceived,
+      interestOutstanding: Math.max(0, interestAccrued - interestReceived),
+      installmentCount: schedule.length,
+      schedule,
       paidThisPeriod,
       status
     };
   });
 
   const transactions = envTxs
-    .slice(-200)
+    .slice(-500)
     .reverse()
     .map(t => ({
-      id: String(t[0]),
-      loanId: String(t[2]),
-      txType: String(t[3]),
-      txDate: formatDateCell_(t[4]),
-      periodMonth: String(t[5]),
-      amount: Number(t[6]) || 0,
-      note: String(t[7] || '')
+      id: t.id,
+      loanId: t.loanId,
+      txType: t.txType,
+      txDate: t.txDate,
+      periodMonth: t.periodMonth,
+      amount: t.amount,
+      note: t.note
     }));
 
   return {
@@ -717,7 +888,9 @@ function handleAddLoan_(sheetId, payload) {
   if (!loansSheet) throw notFoundError_('ไม่พบแท็บ Loans กรุณากดตั้งค่าฐานข้อมูลในหน้า Admin');
 
   const id = 'LN-' + Utilities.getUuid().slice(0, 6).toUpperCase();
-  loansSheet.appendRow([id, v.contractName, v.principal, v.monthlyRate, v.dueDay, v.startDate, 'ACTIVE']);
+  const newRow = loansSheet.getLastRow() + 1;
+  loansSheet.getRange(newRow, 6).setNumberFormat('@');
+  loansSheet.getRange(newRow, 1, 1, 7).setValues([[id, v.contractName, v.principal, v.monthlyRate, v.dueDay, v.startDate, 'ACTIVE']]);
   return { id, contractName: v.contractName, principal: v.principal };
 }
 
@@ -738,6 +911,7 @@ function handleUpdateLoan_(sheetId, payload) {
   const rows = loansSheet.getDataRange().getValues();
   for (let i = 1; i < rows.length; i++) {
     if (String(rows[i][0]) === loanId) {
+      loansSheet.getRange(i + 1, 6).setNumberFormat('@');
       loansSheet.getRange(i + 1, 2, 1, 6).setValues([[
         v.contractName,
         v.principal,
@@ -809,42 +983,169 @@ function handleUpdateLoanStatus_(sheetId, payload) {
   throw notFoundError_('ไม่พบรหัสสัญญาที่ต้องการอัปเดต');
 }
 
-function handleAddTransaction_(sheetId, envTag, payload, auth) {
-  const loanId = sanitizeCell_(payload.loanId, 40);
-  const txType = String(payload.txType || '').toUpperCase();
-  const txDate = sanitizeCell_(payload.txDate, 20) ||
-    Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
-  const periodMonth = sanitizeCell_(payload.periodMonth, 20);
-  const amount = Number(payload.amount);
-  const rawNote = sanitizeCell_(payload.note, 160);
-  const note = auth && auth.username ? `${rawNote ? rawNote + ' ' : ''}[โดย ${auth.username}]` : rawNote;
-  const refRaw = String(payload.refCode || '').trim();
+/** คำนวณยอดคืนเงินต้นรวมของสัญญา (เฉพาะ env นี้) โดยไม่นับ txId ที่ระบุ */
+function sumRepaymentsExcluding_(txRows, envTag, loanId, excludeTxId) {
+  let sum = 0;
+  for (let i = 1; i < txRows.length; i++) {
+    const r = txRows[i];
+    if (String(r[1]).toUpperCase() !== envTag) continue;
+    if (String(r[2]) !== loanId) continue;
+    if (String(r[3]).toUpperCase() !== 'REPAYMENT') continue;
+    if (excludeTxId && String(r[0]) === excludeTxId) continue;
+    sum += Number(r[6]) || 0;
+  }
+  return sum;
+}
 
-  if (!loanId || !['INTEREST', 'REPAYMENT'].includes(txType)) {
-    throw validationError_('ข้อมูลสัญญาหรือประเภทรายการไม่ถูกต้อง');
+function findLoanRow_(loansSheet, loanId) {
+  const rows = loansSheet.getDataRange().getValues();
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][0]) === loanId) {
+      return { rowIndex: i + 1, principal: Number(rows[i][2]) || 0, status: String(rows[i][6] || 'ACTIVE').toUpperCase() };
+    }
+  }
+  return null;
+}
+
+/**
+ * ซิงก์สถานะสัญญาตามเงินต้นคงเหลือ
+ * - เงินต้นคงเหลือ <= 0 → CLOSED
+ * - เงินต้นคงเหลือ > 0 และสัญญาเคย CLOSED → ACTIVE (กรณีแก้ไข/ลบรายการคืนเงินต้น)
+ */
+function syncLoanStatus_(ss, envTag, loanId) {
+  const loansSheet = ss.getSheetByName('Loans');
+  const txSheet = ss.getSheetByName('Transactions');
+  if (!loansSheet || !txSheet) return null;
+  const loan = findLoanRow_(loansSheet, loanId);
+  if (!loan) return null;
+  const txRows = txSheet.getDataRange().getValues();
+  const repaid = sumRepaymentsExcluding_(txRows, envTag, loanId, '');
+  const balance = loan.principal - repaid;
+  let newStatus = loan.status;
+  if (balance <= 0) newStatus = 'CLOSED';
+  else if (loan.status === 'CLOSED') newStatus = 'ACTIVE';
+  if (newStatus !== loan.status) {
+    loansSheet.getRange(loan.rowIndex, 7).setValue(newStatus);
+  }
+  return newStatus;
+}
+
+function normalizeTxInput_(payload, requireDateParse) {
+  const txType = String(payload.txType || '').toUpperCase();
+  const amount = Number(payload.amount);
+  const txDateRaw = sanitizeCell_(payload.txDate, 20) ||
+    Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  const dateParts = parseFlexDate_(txDateRaw);
+  if (!['INTEREST', 'REPAYMENT'].includes(txType)) {
+    throw validationError_('ประเภทรายการไม่ถูกต้อง');
   }
   if (!Number.isFinite(amount) || amount <= 0 || amount > 100000000) {
     throw validationError_('ยอดเงินต้องมากกว่า 0 บาท');
   }
+  if (!dateParts) {
+    throw validationError_('รูปแบบวันที่ไม่ถูกต้อง (ต้องเป็น YYYY-MM-DD)');
+  }
+  let periodMonth = normPeriod_(sanitizeCell_(payload.periodMonth, 20));
+  if (!periodMonth) periodMonth = `${dateParts.y + 543}-${pad2_(dateParts.m)}`;
+  return { txType, amount, txDate: txDateRaw, periodMonth };
+}
+
+function handleAddTransaction_(sheetId, envTag, payload, auth) {
+  const loanId = sanitizeCell_(payload.loanId, 40);
+  const v = normalizeTxInput_(payload);
+  const rawNote = sanitizeCell_(payload.note, 160);
+  const note = auth && auth.username ? `${rawNote ? rawNote + ' ' : ''}[โดย ${auth.username}]` : rawNote;
+  const refRaw = String(payload.refCode || '').trim();
+
+  if (!loanId) throw validationError_('กรุณาระบุสัญญาเงินกู้');
 
   const ss = openSpreadsheet_(sheetId);
+  const loansSheet = ss.getSheetByName('Loans');
   const txSheet = ss.getSheetByName('Transactions');
-  if (!txSheet) throw notFoundError_('ไม่พบแท็บ Transactions กรุณากดตั้งค่าฐานข้อมูลในหน้า Admin');
+  if (!loansSheet || !txSheet) throw notFoundError_('ไม่พบแท็บ Loans/Transactions กรุณากดตั้งค่าฐานข้อมูลในหน้า Admin');
+
+  const loan = findLoanRow_(loansSheet, loanId);
+  if (!loan) throw notFoundError_('ไม่พบสัญญาเงินกู้ที่เลือก');
+
+  if (v.txType === 'REPAYMENT') {
+    const repaid = sumRepaymentsExcluding_(txSheet.getDataRange().getValues(), envTag, loanId, '');
+    const remaining = loan.principal - repaid;
+    if (v.amount > remaining + 0.005) {
+      throw validationError_(`ยอดคืนเงินต้นเกินเงินต้นคงเหลือ (คงเหลือ ${remaining.toLocaleString('en-US')} บาท)`);
+    }
+  }
 
   const id = 'TX-' + Utilities.getUuid().slice(0, 8).toUpperCase();
-  txSheet.appendRow([
+  const newRow = txSheet.getLastRow() + 1;
+  txSheet.getRange(newRow, 5, 1, 2).setNumberFormat('@');
+  txSheet.getRange(newRow, 1, 1, 9).setValues([[
     id,
     envTag,
     loanId,
-    txType,
-    txDate,
-    periodMonth,
-    amount,
+    v.txType,
+    v.txDate,
+    v.periodMonth,
+    v.amount,
     sanitizeCell_(note, 200),
     sha256Hex_(refRaw)
-  ]);
+  ]]);
 
-  return { id, loanId, txType, amount };
+  let loanStatus = loan.status;
+  if (v.txType === 'REPAYMENT') {
+    loanStatus = syncLoanStatus_(ss, envTag, loanId) || loan.status;
+  }
+
+  return { id, loanId, txType: v.txType, amount: v.amount, loanStatus };
+}
+
+function handleUpdateTransaction_(sheetId, envTag, payload, auth) {
+  const txId = String(payload.txId || '').trim();
+  if (!txId) throw validationError_('กรุณาระบุรหัสรายการ');
+  const v = normalizeTxInput_(payload);
+
+  const ss = openSpreadsheet_(sheetId);
+  const loansSheet = ss.getSheetByName('Loans');
+  const txSheet = ss.getSheetByName('Transactions');
+  if (!loansSheet || !txSheet) throw notFoundError_('ไม่พบแท็บ Loans/Transactions');
+
+  const rows = txSheet.getDataRange().getValues();
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][0]) === txId && String(rows[i][1]).toUpperCase() === envTag) {
+      const loanId = String(rows[i][2]);
+      const loan = findLoanRow_(loansSheet, loanId);
+      if (!loan) throw notFoundError_('ไม่พบสัญญาเงินกู้ของรายการนี้');
+
+      if (v.txType === 'REPAYMENT') {
+        const others = sumRepaymentsExcluding_(rows, envTag, loanId, txId);
+        const remaining = loan.principal - others;
+        if (v.amount > remaining + 0.005) {
+          throw validationError_(`ยอดคืนเงินต้นเกินเงินต้นคงเหลือ (คงเหลือ ${remaining.toLocaleString('en-US')} บาท)`);
+        }
+      }
+
+      const baseNote = sanitizeCell_(payload.note, 160)
+        .replace(/\s*\[(โดย|แก้ไขโดย)[^\]]*\]/g, '')
+        .trim();
+      const note = auth && auth.username
+        ? `${baseNote ? baseNote + ' ' : ''}[แก้ไขโดย ${auth.username}]`
+        : baseNote;
+
+      const rowNo = i + 1;
+      txSheet.getRange(rowNo, 5, 1, 2).setNumberFormat('@');
+      txSheet.getRange(rowNo, 4, 1, 6).setValues([[
+        v.txType,
+        v.txDate,
+        v.periodMonth,
+        v.amount,
+        sanitizeCell_(note, 200),
+        rows[i][8]
+      ]]);
+
+      const loanStatus = syncLoanStatus_(ss, envTag, loanId) || loan.status;
+      return { id: txId, loanId, txType: v.txType, amount: v.amount, loanStatus };
+    }
+  }
+  throw notFoundError_('ไม่พบรายการธุรกรรมที่ต้องการแก้ไข');
 }
 
 function handleDeleteTransaction_(sheetId, envTag, payload) {
@@ -858,7 +1159,10 @@ function handleDeleteTransaction_(sheetId, envTag, payload) {
   const rows = txSheet.getDataRange().getValues();
   for (let i = rows.length - 1; i >= 1; i--) {
     if (String(rows[i][0]) === txId && String(rows[i][1]).toUpperCase() === envTag) {
+      const loanId = String(rows[i][2]);
+      const wasRepayment = String(rows[i][3]).toUpperCase() === 'REPAYMENT';
       txSheet.deleteRow(i + 1);
+      if (wasRepayment) syncLoanStatus_(ss, envTag, loanId);
       return { id: txId };
     }
   }
@@ -889,6 +1193,7 @@ function handleInitDatabase_(sheetId, envTag, payload) {
   }
 
   ensureUsersSheetWithDefaultAdmin_(ss);
+  applyTextFormats_(loansSheet, txSheet);
 
   let seeded = false;
   if (Boolean(payload.seedDemo) && loansSheet.getLastRow() <= 1) {

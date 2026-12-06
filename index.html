@@ -124,8 +124,9 @@
           <div id="kpiMonthlyInt" class="text-2xl font-bold text-emerald-700 mt-1">0 บาท</div>
         </div>
         <div class="bg-white rounded-xl shadow p-4">
-          <div class="text-xs text-slate-500">ดอกเบี้ยรับสะสมในระบบ</div>
+          <div class="text-xs text-slate-500">ดอกเบี้ยรับสะสม (ตามสัญญา)</div>
           <div id="kpiReceivedInt" class="text-2xl font-bold text-indigo-700 mt-1">0 บาท</div>
+          <div id="kpiReceivedSub" class="text-[11px] text-slate-500 mt-0.5">-</div>
         </div>
         <div class="bg-white rounded-xl shadow p-4">
           <div class="text-xs text-slate-500">สัญญาที่กำลังดำเนินการ</div>
@@ -178,6 +179,7 @@
                      class="w-full border rounded-lg px-3 py-2 text-sm" />
             </div>
           </div>
+          <div id="txPreview" class="hidden text-xs rounded-lg border px-3 py-2"></div>
           <button id="btnTxSubmit" type="submit"
                   class="w-full bg-blue-600 text-white py-2 rounded-lg text-sm font-medium hover:bg-blue-700 disabled:opacity-50">
             บันทึกรายการรับเงิน
@@ -243,7 +245,7 @@
                 <th class="p-3">รายละเอียดสัญญา</th>
                 <th class="p-3 text-right">เงินต้นคงเหลือ</th>
                 <th class="p-3 text-right">ดอกเบี้ย/เดือน</th>
-                <th class="p-3 text-right">ดอกเบี้ยรับสะสม</th>
+                <th class="p-3 text-right">ดอกเบี้ยรับสะสม (ตามสัญญา)</th>
                 <th class="p-3 text-center">ครบกำหนด</th>
                 <th class="p-3 text-center">สถานะ</th>
                 <th class="p-3 text-center">จัดการ</th>
@@ -269,6 +271,7 @@
             </select>
             <input id="filterTxSearch" type="text" placeholder="ค้นหางวด / หมายเหตุ..."
                    class="border rounded-lg px-2.5 py-1.5 w-44" />
+            <button id="btnClearTxFilter" type="button" class="border rounded-lg px-2.5 py-1.5 bg-white hover:bg-slate-100">ล้างตัวกรอง</button>
           </div>
         </div>
         <div class="overflow-x-auto">

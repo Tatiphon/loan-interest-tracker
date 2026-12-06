@@ -29,3 +29,22 @@
 - `SHEET_ID_UAT`, `SHEET_ID_PROD` — Google Sheet ID ของ UAT และ Production
 - `API_TOKEN_UAT`, `API_TOKEN_PROD` — Master API Token สำหรับ Admin Setup/Recovery
 - `ADMIN_DEFAULT_PASS` *(ไม่บังคับ)* — รหัสผ่านเริ่มต้นของ `admin` เมื่อสร้างแท็บ `Users` ครั้งแรก (ค่าเริ่มต้นคือ `admin1234`)
+
+## การคำนวณดอกเบี้ยตามการคืนเงินต้น (schedule)
+
+- งวดดอกเบี้ยแรก = เดือนถัดจากเดือนเริ่มสัญญา ตรงวันครบกำหนด (`DueDay`) แล้วทุกเดือนจนถึงวันนี้
+  (สัญญา `CLOSED` นับถึงวันที่ล่าสุดของรายการในสัญญานั้น)
+- ฐานคิดดอกเบี้ยของงวดวันที่ D = เงินต้น − ผลรวมรายการ `REPAYMENT` ที่ลงวันที่ **ก่อน** D
+  (คืนเงินต้นวันเดียวกับวันครบกำหนดยังไม่ลดดอกเบี้ยของงวดนั้น) และหยุดเมื่อฐาน ≤ 0
+- `getDashboard` คืนต่อสัญญา: `schedule[]` (period, dueDate, principalBase, interest, received, status),
+  `interestAccrued` (ตามสัญญา), `interestReceived` (ที่บันทึกจริง), `interestOutstanding` (ค้างรับ), `installmentCount`
+- วันที่รองรับทั้ง ค.ศ. และ พ.ศ. (ปี > 2400 ถือเป็น พ.ศ.); `PeriodMonth` normalize เป็น พ.ศ. `YYYY-MM`
+- คอลัมน์ `StartDate`, `TxDate`, `PeriodMonth` ถูกตั้งเป็นข้อความ (`@`) กัน Google Sheets แปลงเป็น Date
+
+## Action เพิ่มเติม
+
+| Action | สิทธิ์ | รายละเอียด |
+|---|---|---|
+| `addTransaction` | USER/ADMIN | ตรวจว่าสัญญามีอยู่ และยอดคืนเงินต้น ≤ เงินต้นคงเหลือ; คืนครบ → สัญญา `CLOSED` อัตโนมัติ |
+| `updateTransaction` | ADMIN | แก้ประเภท/ยอด/วันที่/งวด/หมายเหตุ แล้วคำนวณสถานะสัญญาใหม่ |
+| `deleteTransaction` | ADMIN | ลบรายการ และซิงก์สถานะสัญญา (ถ้าเป็นรายการคืนเงินต้น) |

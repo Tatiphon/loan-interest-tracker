@@ -851,8 +851,12 @@ function handleGetDashboard_(sheetId, envTag, auth) {
   });
 
   const transactions = envTxs
-    .slice(-500)
-    .reverse()
+    .slice()
+    .sort((a, b) => {
+      const ka = a.dateParts ? dateKey_(a.dateParts) : 0;
+      const kb = b.dateParts ? dateKey_(b.dateParts) : 0;
+      return kb - ka;
+    })
     .map(t => ({
       id: t.id,
       loanId: t.loanId,
@@ -1104,6 +1108,9 @@ function handleAddTransaction_(sheetId, envTag, payload, auth) {
 
   const id = 'TX-' + Utilities.getUuid().slice(0, 8).toUpperCase();
   const newRow = txSheet.getLastRow() + 1;
+  if (newRow > txSheet.getMaxRows()) {
+    txSheet.insertRowsAfter(txSheet.getMaxRows(), newRow - txSheet.getMaxRows());
+  }
   txSheet.getRange(newRow, 5, 1, 2).setNumberFormat('@');
   txSheet.getRange(newRow, 1, 1, 9).setValues([[
     id,
@@ -1173,6 +1180,10 @@ function handleAddTransactionsBatch_(sheetId, envTag, payload, auth) {
   });
 
   const startRow = txSheet.getLastRow() + 1;
+  const needLastRow = startRow + rows.length - 1;
+  if (needLastRow > txSheet.getMaxRows()) {
+    txSheet.insertRowsAfter(txSheet.getMaxRows(), needLastRow - txSheet.getMaxRows());
+  }
   txSheet.getRange(startRow, 5, rows.length, 2).setNumberFormat('@');
   txSheet.getRange(startRow, 1, rows.length, 9).setValues(rows);
   return { count: rows.length, total: rows.reduce((s, r) => s + r[6], 0) };

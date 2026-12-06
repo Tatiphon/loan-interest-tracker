@@ -263,8 +263,14 @@
       <!-- ตารางประวัติรายการล่าสุด + ตัวกรอง -->
       <div class="bg-white rounded-xl shadow overflow-hidden">
         <div class="p-4 border-b flex flex-wrap items-center justify-between gap-3">
-          <div class="font-bold text-slate-900">ประวัติการรับดอกเบี้ยและคืนเงินต้น</div>
+          <div class="flex items-center gap-2">
+            <span class="font-bold text-slate-900">ประวัติการรับดอกเบี้ยและคืนเงินต้น</span>
+            <span id="txCountBadge" class="text-xs text-slate-500"></span>
+          </div>
           <div class="flex flex-wrap items-center gap-2 text-xs">
+            <label class="inline-flex items-center gap-1 cursor-pointer text-slate-600">
+              <input id="syncFilterLoan" type="checkbox" /> ตามสัญญาที่เลือกด้านบน
+            </label>
             <select id="filterTxLoan" class="border rounded-lg px-2.5 py-1.5 bg-slate-50">
               <option value="ALL">ทุกสัญญา</option>
             </select>

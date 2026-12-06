@@ -33,11 +33,17 @@ const LOAN_HEADERS = ['ID', 'ContractName', 'Principal', 'MonthlyRate', 'DueDay'
 const TX_HEADERS = ['ID', 'Env', 'LoanID', 'TxType', 'TxDate', 'PeriodMonth', 'Amount', 'Note', 'RefHash'];
 const USER_HEADERS = ['ID', 'Username', 'PasswordHash', 'Salt', 'DisplayName', 'Role', 'Status', 'CreatedAt'];
 
+function extractSheetId_(raw) {
+  const val = String(raw || '').trim();
+  const match = val.match(/\/d\/([a-zA-Z0-9-_]+)/);
+  return match ? match[1] : val;
+}
+
 function getEnvConfig_(envKey) {
   const env = String(envKey || 'uat').toLowerCase() === 'production' ? 'production' : 'uat';
   const props = PropertiesService.getScriptProperties();
-  const sheetId = props.getProperty(env === 'production' ? 'SHEET_ID_PROD' : 'SHEET_ID_UAT');
-  const apiToken = props.getProperty(env === 'production' ? 'API_TOKEN_PROD' : 'API_TOKEN_UAT');
+  const sheetId = extractSheetId_(props.getProperty(env === 'production' ? 'SHEET_ID_PROD' : 'SHEET_ID_UAT'));
+  const apiToken = String(props.getProperty(env === 'production' ? 'API_TOKEN_PROD' : 'API_TOKEN_UAT') || '').trim();
 
   if (!sheetId || !apiToken) {
     const err = new Error('ยังไม่ได้ตั้งค่า Script Properties (SHEET_ID / API_TOKEN) ของสภาพแวดล้อมนี้');
@@ -45,6 +51,16 @@ function getEnvConfig_(envKey) {
     throw err;
   }
   return { env, envTag: env === 'production' ? 'PROD' : 'UAT', sheetId, apiToken };
+}
+
+function openSpreadsheet_(sheetId) {
+  try {
+    return SpreadsheetApp.openById(sheetId);
+  } catch (e) {
+    const err = new Error('ไม่สามารถเปิด Google Sheet ได้ กรุณาตรวจสอบ SHEET_ID และสิทธิ์แก้ไขไฟล์ของบัญชีที่ Deploy (' + e.message + ')');
+    err.code = 'ERR_CONFIG';
+    throw err;
+  }
 }
 
 // ป้องกัน CSV/Formula Injection ก่อนบันทึกลง Google Sheets
@@ -306,7 +322,9 @@ function doPost(e) {
     return jsonResponse_({
       ok: false,
       code: err.code || 'ERR_REQUEST',
-      error: safeCodes.includes(err.code) ? err.message : 'เกิดข้อผิดพลาดในการบันทึกข้อมูล'
+      error: safeCodes.includes(err.code)
+        ? err.message
+        : `เกิดข้อผิดพลาดในการบันทึกข้อมูล (${err.message || 'Unknown error'})`
     });
   } finally {
     try { lock.releaseLock(); } catch (_) {}
@@ -357,7 +375,7 @@ function handleLogin_(sheetId, envTag, payload) {
     throw validationError_('กรุณากรอกชื่อผู้ใช้และรหัสผ่าน');
   }
 
-  const ss = SpreadsheetApp.openById(sheetId);
+  const ss = openSpreadsheet_(sheetId);
   const usersSheet = ensureUsersSheetWithDefaultAdmin_(ss);
   const rows = usersSheet.getDataRange().getValues();
 
@@ -412,7 +430,7 @@ function handleLogin_(sheetId, envTag, payload) {
 }
 
 function handleGetUsers_(sheetId) {
-  const ss = SpreadsheetApp.openById(sheetId);
+  const ss = openSpreadsheet_(sheetId);
   const usersSheet = ensureUsersSheetWithDefaultAdmin_(ss);
   const rows = usersSheet.getLastRow() > 1
     ? usersSheet.getRange(2, 1, usersSheet.getLastRow() - 1, 8).getValues()
@@ -446,7 +464,7 @@ function handleAddUser_(sheetId, payload) {
     throw validationError_('สิทธิ์ต้องเป็น ADMIN หรือ USER เท่านั้น');
   }
 
-  const ss = SpreadsheetApp.openById(sheetId);
+  const ss = openSpreadsheet_(sheetId);
   const usersSheet = ensureUsersSheetWithDefaultAdmin_(ss);
   const rows = usersSheet.getDataRange().getValues();
   for (let i = 1; i < rows.length; i++) {
@@ -473,7 +491,7 @@ function handleUpdateUser_(sheetId, payload) {
   if (!['ADMIN', 'USER'].includes(role)) throw validationError_('Role ไม่ถูกต้อง');
   if (!['ACTIVE', 'DISABLED'].includes(status)) throw validationError_('Status ไม่ถูกต้อง');
 
-  const ss = SpreadsheetApp.openById(sheetId);
+  const ss = openSpreadsheet_(sheetId);
   const usersSheet = ensureUsersSheetWithDefaultAdmin_(ss);
   const rows = usersSheet.getDataRange().getValues();
   for (let i = 1; i < rows.length; i++) {
@@ -492,7 +510,7 @@ function handleResetUserPassword_(sheetId, payload) {
     throw validationError_('รหัสผ่านใหม่ต้องมีอย่างน้อย 4 ตัวอักษร');
   }
 
-  const ss = SpreadsheetApp.openById(sheetId);
+  const ss = openSpreadsheet_(sheetId);
   const usersSheet = ensureUsersSheetWithDefaultAdmin_(ss);
   const rows = usersSheet.getDataRange().getValues();
   for (let i = 1; i < rows.length; i++) {
@@ -515,7 +533,7 @@ function handleChangeMyPassword_(sheetId, auth, payload) {
     throw validationError_('กรุณากรอกรหัสผ่านเดิม และรหัสผ่านใหม่อย่างน้อย 4 ตัวอักษร');
   }
 
-  const ss = SpreadsheetApp.openById(sheetId);
+  const ss = openSpreadsheet_(sheetId);
   const usersSheet = ensureUsersSheetWithDefaultAdmin_(ss);
   const rows = usersSheet.getDataRange().getValues();
   for (let i = 1; i < rows.length; i++) {
@@ -540,7 +558,7 @@ function handleDeleteUser_(sheetId, auth, payload) {
     throw validationError_('ไม่สามารถลบบัญชีที่กำลังใช้งานอยู่ได้');
   }
 
-  const ss = SpreadsheetApp.openById(sheetId);
+  const ss = openSpreadsheet_(sheetId);
   const usersSheet = ensureUsersSheetWithDefaultAdmin_(ss);
   const rows = usersSheet.getDataRange().getValues();
   for (let i = rows.length - 1; i >= 1; i--) {
@@ -556,7 +574,7 @@ function handleDeleteUser_(sheetId, auth, payload) {
 
 function handleCheckConnection_(sheetId, envTag) {
   const started = Date.now();
-  const ss = SpreadsheetApp.openById(sheetId);
+  const ss = openSpreadsheet_(sheetId);
   const getSheetInfo = name => {
     const sh = ss.getSheetByName(name);
     return sh
@@ -588,7 +606,7 @@ function getCurrentThaiPeriod_() {
 }
 
 function handleGetDashboard_(sheetId, envTag, auth) {
-  const ss = SpreadsheetApp.openById(sheetId);
+  const ss = openSpreadsheet_(sheetId);
   const loansSheet = ss.getSheetByName('Loans');
   const txSheet = ss.getSheetByName('Transactions');
   const usersSheet = ss.getSheetByName('Users');
@@ -694,7 +712,7 @@ function validateLoanPayload_(payload) {
 
 function handleAddLoan_(sheetId, payload) {
   const v = validateLoanPayload_(payload);
-  const ss = SpreadsheetApp.openById(sheetId);
+  const ss = openSpreadsheet_(sheetId);
   const loansSheet = ss.getSheetByName('Loans');
   if (!loansSheet) throw notFoundError_('ไม่พบแท็บ Loans กรุณากดตั้งค่าฐานข้อมูลในหน้า Admin');
 
@@ -713,7 +731,7 @@ function handleUpdateLoan_(sheetId, payload) {
     throw validationError_('สถานะสัญญาต้องเป็น ACTIVE หรือ CLOSED เท่านั้น');
   }
 
-  const ss = SpreadsheetApp.openById(sheetId);
+  const ss = openSpreadsheet_(sheetId);
   const loansSheet = ss.getSheetByName('Loans');
   if (!loansSheet) throw notFoundError_('ไม่พบแท็บ Loans');
 
@@ -739,7 +757,7 @@ function handleDeleteLoan_(sheetId, envTag, payload) {
   const deleteTransactions = Boolean(payload.deleteTransactions);
   if (!loanId) throw validationError_('กรุณาระบุรหัสสัญญา');
 
-  const ss = SpreadsheetApp.openById(sheetId);
+  const ss = openSpreadsheet_(sheetId);
   const loansSheet = ss.getSheetByName('Loans');
   const txSheet = ss.getSheetByName('Transactions');
   if (!loansSheet) throw notFoundError_('ไม่พบแท็บ Loans');
@@ -776,7 +794,7 @@ function handleUpdateLoanStatus_(sheetId, payload) {
     throw validationError_('สถานะสัญญาต้องเป็น ACTIVE หรือ CLOSED เท่านั้น');
   }
 
-  const ss = SpreadsheetApp.openById(sheetId);
+  const ss = openSpreadsheet_(sheetId);
   const loansSheet = ss.getSheetByName('Loans');
   if (!loansSheet) throw notFoundError_('ไม่พบแท็บ Loans');
 
@@ -809,7 +827,7 @@ function handleAddTransaction_(sheetId, envTag, payload, auth) {
     throw validationError_('ยอดเงินต้องมากกว่า 0 บาท');
   }
 
-  const ss = SpreadsheetApp.openById(sheetId);
+  const ss = openSpreadsheet_(sheetId);
   const txSheet = ss.getSheetByName('Transactions');
   if (!txSheet) throw notFoundError_('ไม่พบแท็บ Transactions กรุณากดตั้งค่าฐานข้อมูลในหน้า Admin');
 
@@ -833,7 +851,7 @@ function handleDeleteTransaction_(sheetId, envTag, payload) {
   const txId = String(payload.txId || '').trim();
   if (!txId) throw validationError_('กรุณาระบุรหัสรายการ');
 
-  const ss = SpreadsheetApp.openById(sheetId);
+  const ss = openSpreadsheet_(sheetId);
   const txSheet = ss.getSheetByName('Transactions');
   if (!txSheet) throw notFoundError_('ไม่พบแท็บ Transactions');
 
@@ -848,7 +866,7 @@ function handleDeleteTransaction_(sheetId, envTag, payload) {
 }
 
 function handleInitDatabase_(sheetId, envTag, payload) {
-  const ss = SpreadsheetApp.openById(sheetId);
+  const ss = openSpreadsheet_(sheetId);
 
   let loansSheet = ss.getSheetByName('Loans');
   if (!loansSheet) {

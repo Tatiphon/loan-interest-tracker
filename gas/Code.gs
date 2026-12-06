@@ -326,17 +326,22 @@ function ensureUsersSheetWithDefaultAdmin_(ss) {
     usersSheet.getRange(1, 1, 1, USER_HEADERS.length).setFontWeight('bold');
   }
 
-  // ถ้ายังไม่มีผู้ใช้เลย ให้สร้างบัญชี Admin เริ่มต้นให้อัตโนมัติ (admin / admin1234)
+  // ถ้ายังไม่มีผู้ใช้เลย ให้สร้างบัญชี Admin เริ่มต้น (tatiphon) ให้อัตโนมัติ (เก็บเฉพาะค่า Hash)
   if (usersSheet.getLastRow() <= 1) {
-    const defaultPass = PropertiesService.getScriptProperties().getProperty('ADMIN_DEFAULT_PASS') || 'admin1234';
-    const salt = Utilities.getUuid().slice(0, 12);
+    const customDefaultPass = PropertiesService.getScriptProperties().getProperty('ADMIN_DEFAULT_PASS');
     const nowStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm:ss');
+    let salt = '9bda1a8f0721';
+    let passHash = '8a074b57d6adbc0f3d5b34e720b737d599a879aaad1d773d8767caa9588dc9a9';
+    if (customDefaultPass) {
+      salt = Utilities.getUuid().slice(0, 12);
+      passHash = hashPassword_(customDefaultPass, salt);
+    }
     usersSheet.appendRow([
       'USR-001',
-      'admin',
-      hashPassword_(defaultPass, salt),
+      'tatiphon',
+      passHash,
       salt,
-      'ผู้ดูแลระบบหลัก',
+      'Tatiphon (Admin)',
       'ADMIN',
       'ACTIVE',
       nowStr

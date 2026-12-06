@@ -47,6 +47,15 @@ function fmtNum(n) {
   return Number(n || 0).toLocaleString('th-TH', { maximumFractionDigits: 2 });
 }
 
+function togglePasswordVisibility(inputId, btnId) {
+  const input = document.getElementById(inputId);
+  const btn = document.getElementById(btnId);
+  if (!input || !btn) return;
+  const show = input.type === 'password';
+  input.type = show ? 'text' : 'password';
+  btn.textContent = show ? 'ซ่อน' : 'ดู';
+}
+
 function isAdmin() {
   return appState.user && appState.user.role === 'ADMIN';
 }
@@ -742,7 +751,13 @@ async function openAddUserModal() {
         </div>
         <div>
           <label class="block text-xs font-medium mb-1">รหัสผ่าน (อย่างน้อย 4 ตัวอักษร)</label>
-          <input id="swalNewPassword" type="password" class="w-full border rounded-lg px-3 py-2" />
+          <div class="relative">
+            <input id="swalNewPassword" type="password" class="w-full border rounded-lg px-3 py-2 pr-14" />
+            <button id="btnToggleNewUserPass" type="button" onclick="togglePasswordVisibility('swalNewPassword','btnToggleNewUserPass')"
+                    class="absolute inset-y-0 right-0 px-3 text-xs font-medium text-slate-500 hover:text-slate-800">
+              ดู
+            </button>
+          </div>
         </div>
         <div>
           <label class="block text-xs font-medium mb-1">สิทธิ์การใช้งาน (Role)</label>
@@ -999,6 +1014,10 @@ document.getElementById('loginEnvSelect').addEventListener('change', (e) => {
   document.getElementById('setupGasUrl').value = getGasUrl(env);
 });
 
+document.getElementById('btnToggleLoginPass').addEventListener('click', () => {
+  togglePasswordVisibility('loginPassword', 'btnToggleLoginPass');
+});
+
 document.getElementById('btnToggleSetup').addEventListener('click', () => {
   document.getElementById('firstTimeSetupBox').classList.toggle('hidden');
 });
@@ -1055,11 +1074,23 @@ document.getElementById('btnChangeMyPass').addEventListener('click', async () =>
       <div class="text-left space-y-3 text-sm">
         <div>
           <label class="block text-xs font-medium mb-1">รหัสผ่านเดิม</label>
-          <input id="swalOldPass" type="password" class="w-full border rounded-lg px-3 py-2" />
+          <div class="relative">
+            <input id="swalOldPass" type="password" class="w-full border rounded-lg px-3 py-2 pr-14" />
+            <button id="btnToggleOldPass" type="button" onclick="togglePasswordVisibility('swalOldPass','btnToggleOldPass')"
+                    class="absolute inset-y-0 right-0 px-3 text-xs font-medium text-slate-500 hover:text-slate-800">
+              ดู
+            </button>
+          </div>
         </div>
         <div>
           <label class="block text-xs font-medium mb-1">รหัสผ่านใหม่ (อย่างน้อย 4 ตัวอักษร)</label>
-          <input id="swalMyNewPass" type="password" class="w-full border rounded-lg px-3 py-2" />
+          <div class="relative">
+            <input id="swalMyNewPass" type="password" class="w-full border rounded-lg px-3 py-2 pr-14" />
+            <button id="btnToggleMyNewPass" type="button" onclick="togglePasswordVisibility('swalMyNewPass','btnToggleMyNewPass')"
+                    class="absolute inset-y-0 right-0 px-3 text-xs font-medium text-slate-500 hover:text-slate-800">
+              ดู
+            </button>
+          </div>
         </div>
       </div>
     `,

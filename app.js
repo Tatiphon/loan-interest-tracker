@@ -1,11 +1,15 @@
 let appState = {
-  env: 'UAT',
+  env: 'uat',
+  sessionToken: '',
+  user: null,
   currentPeriod: '',
   serverTime: '-',
+  spreadsheetName: '-',
   schemaReady: false,
   loans: [],
   transactions: [],
-  transactionsCount: 0
+  transactionsCount: 0,
+  users: []
 };
 
 const now = new Date();
@@ -17,16 +21,16 @@ document.getElementById('txPeriod').value = defaultThaiPeriod;
 document.getElementById('loanStartDate').value = todayStr;
 
 function getActiveEnv() {
-  return document.getElementById('envSelect').value === 'production' ? 'production' : 'uat';
+  return appState.env === 'production' ? 'production' : 'uat';
 }
 
-function getApiToken() {
-  const env = getActiveEnv();
-  const inputVal = document.getElementById('tokenInput').value.trim();
-  if (inputVal) {
-    sessionStorage.setItem(`api_token_${env}`, inputVal);
-    return inputVal;
-  }
+function getGasUrl(env) {
+  const override = localStorage.getItem(`gas_url_${env}`);
+  if (override && override.startsWith('https://')) return override;
+  return (ENV_CONFIG[env] && ENV_CONFIG[env].url) || '';
+}
+
+function getMasterToken(env) {
   return sessionStorage.getItem(`api_token_${env}`) || '';
 }
 
@@ -43,8 +47,85 @@ function fmtNum(n) {
   return Number(n || 0).toLocaleString('th-TH', { maximumFractionDigits: 2 });
 }
 
+function isAdmin() {
+  return appState.user && appState.user.role === 'ADMIN';
+}
+
+function saveSession(env, sessionToken, user) {
+  appState.env = env;
+  appState.sessionToken = sessionToken;
+  appState.user = user;
+  sessionStorage.setItem('loan_app_session', JSON.stringify({ env, sessionToken, user }));
+}
+
+function clearSession() {
+  appState.sessionToken = '';
+  appState.user = null;
+  sessionStorage.removeItem('loan_app_session');
+}
+
+function restoreSession() {
+  try {
+    const raw = sessionStorage.getItem('loan_app_session');
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.sessionToken && parsed.user) {
+      appState.env = parsed.env === 'production' ? 'production' : 'uat';
+      appState.sessionToken = parsed.sessionToken;
+      appState.user = parsed.user;
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+function applyRoleUI() {
+  const adminMode = isAdmin();
+  const env = getActiveEnv();
+
+  document.getElementById('loginSection').classList.add('hidden');
+  document.getElementById('appSection').classList.remove('hidden');
+
+  document.getElementById('headerUserName').textContent = appState.user.displayName || appState.user.username;
+  document.getElementById('headerUserRole').textContent = adminMode ? 'สิทธิ์: ผู้ดูแลระบบ (ADMIN)' : 'สิทธิ์: ผู้ใช้งานทั่วไป (USER)';
+
+  const envBadge = document.getElementById('headerEnvBadge');
+  envBadge.textContent = env === 'production' ? 'PRODUCTION' : 'UAT';
+  envBadge.className = env === 'production'
+    ? 'px-2 py-0.5 rounded text-xs font-bold bg-emerald-100 text-emerald-800'
+    : 'px-2 py-0.5 rounded text-xs font-bold bg-amber-100 text-amber-800';
+
+  document.getElementById('headerSubtitle').textContent = adminMode
+    ? 'โหมดผู้ดูแลระบบ — จัดการสัญญา ผู้ใช้งาน และการเชื่อมต่อ Google Sheets'
+    : 'โหมดผู้ใช้งาน — ดูสรุปสัญญา แจ้งเตือน และบันทึกรับดอกเบี้ย/คืนเงินต้น';
+
+  // แสดง/ซ่อนส่วนเฉพาะ Admin
+  document.getElementById('tabBtnAdmin').classList.toggle('hidden', !adminMode);
+  document.getElementById('loanForm').classList.toggle('hidden', !adminMode);
+  document.getElementById('txActionColHeader').classList.toggle('hidden', !adminMode);
+
+  const formsGrid = document.getElementById('formsGrid');
+  formsGrid.className = adminMode ? 'grid grid-cols-1 lg:grid-cols-2 gap-6' : 'grid grid-cols-1 gap-6';
+
+  if (!adminMode) {
+    switchTab('dashboard');
+  } else {
+    document.getElementById('adminUrlUat').value = getGasUrl('uat');
+    document.getElementById('adminUrlProd').value = getGasUrl('production');
+    document.getElementById('adminMasterToken').value = getMasterToken(env);
+  }
+}
+
+function showLoginScreen() {
+  document.getElementById('appSection').classList.add('hidden');
+  document.getElementById('loginSection').classList.remove('hidden');
+  const env = document.getElementById('loginEnvSelect').value;
+  document.getElementById('setupEnvLabel').textContent = env.toUpperCase();
+  document.getElementById('setupGasUrl').value = getGasUrl(env);
+}
+
 function switchTab(tab) {
-  const isDash = tab === 'dashboard';
+  const isDash = tab === 'dashboard' || !isAdmin();
   document.getElementById('panelDashboard').classList.toggle('hidden', !isDash);
   document.getElementById('panelAdmin').classList.toggle('hidden', isDash);
 
@@ -57,34 +138,45 @@ function switchTab(tab) {
   } else {
     btnAdmin.className = 'px-4 py-2 text-sm font-semibold rounded-t-lg bg-white text-blue-700 border border-b-0 border-slate-200';
     btnDash.className = 'px-4 py-2 text-sm font-semibold rounded-t-lg text-slate-600 hover:text-slate-900 hover:bg-slate-200/60';
+    loadUsers();
   }
 }
 
 async function callAPI(action, payload = {}, options = {}) {
-  const env = getActiveEnv();
-  const cfg = ENV_CONFIG[env];
-  const token = getApiToken();
+  const env = options.env || getActiveEnv();
+  const url = getGasUrl(env);
+  const sessionToken = options.skipAuth ? '' : appState.sessionToken;
+  const masterToken = getMasterToken(env);
 
-  if (!cfg || !cfg.url.startsWith('https://') || cfg.url.includes('REPLACE_WITH_')) {
-    throw new Error(`กรุณาใส่ Web App URL ของโหมด ${env.toUpperCase()} ใน config.js ก่อนใช้งาน`);
-  }
-  if (!token) {
-    throw new Error(`กรุณากรอก API Token ของโหมด ${env.toUpperCase()}`);
+  if (!url || !url.startsWith('https://') || url.includes('REPLACE_WITH_')) {
+    throw new Error(`กรุณาใส่ Web App URL ของโหมด ${env.toUpperCase()} ในตั้งค่าเชื่อมต่อ (หรือ config.js) ก่อนใช้งาน`);
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs || 15000);
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs || 20000);
 
   try {
     let res;
     if (options.method === 'GET') {
-      const qs = new URLSearchParams({ action, env, token, ...payload });
-      res = await fetch(`${cfg.url}?${qs.toString()}`, { method: 'GET', signal: controller.signal });
+      const qs = new URLSearchParams({
+        action,
+        env,
+        ...(sessionToken ? { sessionToken } : {}),
+        ...(masterToken ? { token: masterToken } : {}),
+        ...payload
+      });
+      res = await fetch(`${url}?${qs.toString()}`, { method: 'GET', signal: controller.signal });
     } else {
-      res = await fetch(cfg.url, {
+      res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action, env, token, payload }),
+        body: JSON.stringify({
+          action,
+          env,
+          ...(sessionToken ? { sessionToken } : {}),
+          ...(masterToken ? { token: masterToken } : {}),
+          payload
+        }),
         signal: controller.signal
       });
     }
@@ -95,10 +187,16 @@ async function callAPI(action, payload = {}, options = {}) {
     try {
       json = JSON.parse(await res.text());
     } catch (_) {
-      throw new Error('ข้อมูลตอบกลับจากเซิร์ฟเวอร์ไม่ใช่ JSON ที่ถูกต้อง');
+      throw new Error('ข้อมูลตอบกลับจากเซิร์ฟเวอร์ไม่ใช่ JSON ที่ถูกต้อง (ตรวจสอบการ Deploy Web App: Anyone)');
     }
 
-    if (!json.ok) throw new Error(json.error || 'ไม่สามารถดำเนินการได้');
+    if (!json.ok) {
+      if (json.code === 'UNAUTHORIZED' && !options.skipAuth) {
+        clearSession();
+        showLoginScreen();
+      }
+      throw new Error(json.error || 'ไม่สามารถดำเนินการได้');
+    }
     return json;
   } catch (err) {
     if (err.name === 'AbortError') {
@@ -193,6 +291,7 @@ function renderDueAlerts() {
 function renderLoanTable() {
   const statusFilter = document.getElementById('filterLoanStatus').value;
   const loans = appState.loans.filter(l => statusFilter === 'ALL' || l.status === statusFilter);
+  const adminMode = isAdmin();
 
   const loanBody = document.getElementById('loanTableBody');
   loanBody.innerHTML = '';
@@ -249,14 +348,17 @@ function renderLoanTable() {
       renderTransactionTable();
       document.getElementById('txTableBody').scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
+    wrap.appendChild(btnHistory);
 
-    const btnStatus = document.createElement('button');
-    btnStatus.type = 'button';
-    btnStatus.className = 'text-xs px-2 py-1 rounded border hover:bg-slate-100';
-    btnStatus.textContent = isClosed ? 'เปิดใหม่' : 'ปิดยอด';
-    btnStatus.addEventListener('click', () => toggleStatus(item.id, isClosed ? 'ACTIVE' : 'CLOSED'));
+    if (adminMode) {
+      const btnStatus = document.createElement('button');
+      btnStatus.type = 'button';
+      btnStatus.className = 'text-xs px-2 py-1 rounded border hover:bg-slate-100';
+      btnStatus.textContent = isClosed ? 'เปิดใหม่' : 'ปิดยอด';
+      btnStatus.addEventListener('click', () => toggleStatus(item.id, isClosed ? 'ACTIVE' : 'CLOSED'));
+      wrap.appendChild(btnStatus);
+    }
 
-    wrap.append(btnHistory, btnStatus);
     tdAct.appendChild(wrap);
     tr.appendChild(tdAct);
 
@@ -268,6 +370,7 @@ function renderTransactionTable() {
   const loanFilter = document.getElementById('filterTxLoan').value;
   const typeFilter = document.getElementById('filterTxType').value;
   const search = document.getElementById('filterTxSearch').value.trim().toLowerCase();
+  const adminMode = isAdmin();
 
   const txs = appState.transactions.filter(t => {
     if (loanFilter !== 'ALL' && t.loanId !== loanFilter) return false;
@@ -285,7 +388,7 @@ function renderTransactionTable() {
   if (txs.length === 0) {
     const tr = document.createElement('tr');
     const td = document.createElement('td');
-    td.colSpan = 7;
+    td.colSpan = adminMode ? 7 : 6;
     td.className = 'p-6 text-center text-slate-400';
     td.textContent = 'ไม่พบประวัติรายการตามเงื่อนไขที่เลือก';
     tr.appendChild(td);
@@ -310,25 +413,112 @@ function renderTransactionTable() {
       tr.appendChild(td);
     });
 
-    const tdAct = document.createElement('td');
-    tdAct.className = 'p-3 text-center';
-    const btnDel = document.createElement('button');
-    btnDel.type = 'button';
-    btnDel.className = 'text-xs px-2 py-1 rounded border border-rose-200 text-rose-600 hover:bg-rose-50';
-    btnDel.textContent = 'ลบ';
-    btnDel.addEventListener('click', () => deleteTransaction(t));
-    tdAct.appendChild(btnDel);
-    tr.appendChild(tdAct);
+    if (adminMode) {
+      const tdAct = document.createElement('td');
+      tdAct.className = 'p-3 text-center';
+      const btnDel = document.createElement('button');
+      btnDel.type = 'button';
+      btnDel.className = 'text-xs px-2 py-1 rounded border border-rose-200 text-rose-600 hover:bg-rose-50';
+      btnDel.textContent = 'ลบ';
+      btnDel.addEventListener('click', () => deleteTransaction(t));
+      tdAct.appendChild(btnDel);
+      tr.appendChild(tdAct);
+    }
 
     txBody.appendChild(tr);
   });
 }
 
+function renderAdminUsersTable() {
+  const tbody = document.getElementById('adminUserTableBody');
+  tbody.innerHTML = '';
+
+  if (appState.users.length === 0) {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 7;
+    td.className = 'p-6 text-center text-slate-400';
+    td.textContent = 'ยังไม่มีข้อมูลผู้ใช้งาน';
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+    return;
+  }
+
+  appState.users.forEach(u => {
+    const tr = document.createElement('tr');
+    const isAdm = u.role === 'ADMIN';
+    const isAct = u.status === 'ACTIVE';
+
+    [
+      { text: u.id, cls: 'p-3 font-mono text-xs text-slate-500' },
+      { text: u.username, cls: 'p-3 font-semibold' },
+      { text: u.displayName, cls: 'p-3' }
+    ].forEach(c => {
+      const td = document.createElement('td');
+      td.className = c.cls;
+      td.textContent = c.text;
+      tr.appendChild(td);
+    });
+
+    const tdRole = document.createElement('td');
+    tdRole.className = 'p-3 text-center';
+    const rBadge = document.createElement('span');
+    rBadge.className = `px-2 py-0.5 rounded-full text-xs font-semibold ${isAdm ? 'bg-indigo-100 text-indigo-800' : 'bg-slate-100 text-slate-700'}`;
+    rBadge.textContent = u.role;
+    tdRole.appendChild(rBadge);
+    tr.appendChild(tdRole);
+
+    const tdSt = document.createElement('td');
+    tdSt.className = 'p-3 text-center';
+    const sBadge = document.createElement('span');
+    sBadge.className = `px-2 py-0.5 rounded-full text-xs font-semibold ${isAct ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`;
+    sBadge.textContent = isAct ? 'ใช้งานอยู่' : 'ระงับ';
+    tdSt.appendChild(sBadge);
+    tr.appendChild(tdSt);
+
+    const tdCreated = document.createElement('td');
+    tdCreated.className = 'p-3 text-center text-xs text-slate-500 whitespace-nowrap';
+    tdCreated.textContent = u.createdAt || '-';
+    tr.appendChild(tdCreated);
+
+    const tdAct = document.createElement('td');
+    tdAct.className = 'p-3 text-center';
+    const wrap = document.createElement('div');
+    wrap.className = 'flex items-center justify-center gap-1.5';
+
+    const btnEdit = document.createElement('button');
+    btnEdit.type = 'button';
+    btnEdit.className = 'text-xs px-2 py-1 rounded border border-slate-300 hover:bg-slate-100';
+    btnEdit.textContent = 'แก้ไข';
+    btnEdit.addEventListener('click', () => openEditUserModal(u));
+
+    const btnPass = document.createElement('button');
+    btnPass.type = 'button';
+    btnPass.className = 'text-xs px-2 py-1 rounded border border-amber-300 text-amber-800 hover:bg-amber-50';
+    btnPass.textContent = 'รหัสผ่าน';
+    btnPass.addEventListener('click', () => openResetPasswordModal(u));
+
+    const btnDel = document.createElement('button');
+    btnDel.type = 'button';
+    btnDel.className = 'text-xs px-2 py-1 rounded border border-rose-200 text-rose-600 hover:bg-rose-50';
+    btnDel.textContent = 'ลบ';
+    btnDel.addEventListener('click', () => deleteUser(u));
+
+    wrap.append(btnEdit, btnPass, btnDel);
+    tdAct.appendChild(wrap);
+    tr.appendChild(tdAct);
+
+    tbody.appendChild(tr);
+  });
+}
+
 function renderAdminPanel() {
+  if (!isAdmin()) return;
+
   document.getElementById('adminEnvTag').textContent = appState.env || '-';
-  document.getElementById('adminSchemaStatus').textContent = appState.schemaReady ? 'พร้อมใช้งาน (Loans & Transactions)' : 'ยังไม่พบแท็บฐานข้อมูล';
+  document.getElementById('adminSheetName').textContent = appState.spreadsheetName || '-';
+  document.getElementById('adminSchemaStatus').textContent = appState.schemaReady ? 'พร้อมใช้งาน (3 แท็บ)' : 'ยังไม่ครบทุกแท็บ';
   document.getElementById('adminCounts').textContent = `${appState.loans.length} สัญญา / ${appState.transactionsCount} รายการ`;
-  document.getElementById('adminServerTime').textContent = appState.serverTime || '-';
 
   const adminBody = document.getElementById('adminLoanTableBody');
   adminBody.innerHTML = '';
@@ -395,15 +585,13 @@ function renderAdminPanel() {
 }
 
 function renderAll(data) {
-  appState = {
-    env: data.env || getActiveEnv().toUpperCase(),
-    currentPeriod: data.currentPeriod || defaultThaiPeriod,
-    serverTime: data.serverTime || '-',
-    schemaReady: Boolean(data.schemaReady),
-    loans: data.loans || [],
-    transactions: data.recentTransactions || [],
-    transactionsCount: data.transactionsCount ?? (data.recentTransactions || []).length
-  };
+  appState.currentPeriod = data.currentPeriod || defaultThaiPeriod;
+  appState.serverTime = data.serverTime || '-';
+  appState.spreadsheetName = data.spreadsheetName || '-';
+  appState.schemaReady = Boolean(data.schemaReady);
+  appState.loans = data.loans || [];
+  appState.transactions = data.recentTransactions || [];
+  appState.transactionsCount = data.transactionsCount ?? appState.transactions.length;
 
   const loans = appState.loans;
   const totalBal = loans.reduce((s, x) => s + Number(x.balance || 0), 0);
@@ -416,7 +604,6 @@ function renderAll(data) {
   document.getElementById('kpiReceivedInt').textContent = `${fmtNum(totalRecInt)} บาท`;
   document.getElementById('kpiActiveCount').textContent = `${activeCount} สัญญา`;
 
-  // เติม Dropdown สัญญาในฟอร์ม และตัวกรองประวัติ
   const select = document.getElementById('txLoanId');
   const filterSelect = document.getElementById('filterTxLoan');
   const prevFilter = filterSelect.value;
@@ -458,7 +645,44 @@ async function loadDashboard() {
     Swal.fire({ icon: 'warning', title: 'แจ้งเตือน', text: escapeHtml(err.message) });
   } finally {
     btn.disabled = false;
-    btn.textContent = 'เชื่อมต่อ / รีเฟรช';
+    btn.textContent = 'รีเฟรชข้อมูล';
+  }
+}
+
+async function loadUsers() {
+  if (!isAdmin()) return;
+  try {
+    const res = await callAPI('getUsers', {}, { method: 'GET' });
+    appState.users = res.data.users || [];
+    renderAdminUsersTable();
+  } catch (err) {
+    console.error('loadUsers error:', err);
+  }
+}
+
+async function testGoogleSheetsConnection() {
+  const badge = document.getElementById('adminConnBadge');
+  const detail = document.getElementById('adminSheetDiagDetail');
+  badge.className = 'px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800';
+  badge.textContent = 'กำลังทดสอบ...';
+
+  try {
+    const res = await callAPI('checkConnection', {}, { method: 'GET' });
+    const d = res.data;
+    badge.className = 'px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800';
+    badge.textContent = `เชื่อมต่อสำเร็จ (${d.latencyMs} ms)`;
+
+    document.getElementById('adminSheetName').textContent = d.spreadsheetName;
+    const s = d.sheets;
+    detail.innerHTML = '';
+    const line = document.createElement('div');
+    line.className = 'text-emerald-700 font-medium';
+    line.textContent = `Sheet ID: ${d.spreadsheetIdMasked} | แท็บ Loans (${s.Loans.exists ? s.Loans.rows + ' แถว' : 'ยังไม่พบ'}), Transactions (${s.Transactions.exists ? s.Transactions.rows + ' แถว' : 'ยังไม่พบ'}), Users (${s.Users.exists ? s.Users.rows + ' แถว' : 'ยังไม่พบ'})`;
+    detail.appendChild(line);
+  } catch (err) {
+    badge.className = 'px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-100 text-rose-800';
+    badge.textContent = 'เชื่อมต่อไม่สำเร็จ';
+    detail.textContent = err.message;
   }
 }
 
@@ -498,6 +722,139 @@ async function deleteTransaction(tx) {
     const res = await callAPI('deleteTransaction', { txId: tx.id });
     await Swal.fire({ icon: 'success', title: 'ลบสำเร็จ', text: res.message });
     await loadDashboard();
+  } catch (err) {
+    Swal.fire({ icon: 'error', title: 'ลบไม่สำเร็จ', text: escapeHtml(err.message) });
+  }
+}
+
+async function openAddUserModal() {
+  const { value: formValues } = await Swal.fire({
+    title: 'เพิ่มผู้ใช้งานใหม่',
+    html: `
+      <div class="text-left space-y-3 text-sm">
+        <div>
+          <label class="block text-xs font-medium mb-1">Username (ภาษาอังกฤษ/ตัวเลข 3-32 ตัว)</label>
+          <input id="swalNewUsername" class="w-full border rounded-lg px-3 py-2" placeholder="เช่น staff01" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium mb-1">ชื่อที่แสดง (Display Name)</label>
+          <input id="swalNewDisplayName" class="w-full border rounded-lg px-3 py-2" placeholder="เช่น พี่ปู / พนักงานบัญชี" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium mb-1">รหัสผ่าน (อย่างน้อย 4 ตัวอักษร)</label>
+          <input id="swalNewPassword" type="password" class="w-full border rounded-lg px-3 py-2" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium mb-1">สิทธิ์การใช้งาน (Role)</label>
+          <select id="swalNewRole" class="w-full border rounded-lg px-3 py-2">
+            <option value="USER" selected>USER (ผู้ใช้งานทั่วไป)</option>
+            <option value="ADMIN">ADMIN (ผู้ดูแลระบบ)</option>
+          </select>
+        </div>
+      </div>
+    `,
+    showCancelButton: true,
+    confirmButtonText: 'สร้างผู้ใช้',
+    cancelButtonText: 'ยกเลิก',
+    preConfirm: () => ({
+      username: document.getElementById('swalNewUsername').value.trim(),
+      displayName: document.getElementById('swalNewDisplayName').value.trim(),
+      password: document.getElementById('swalNewPassword').value,
+      role: document.getElementById('swalNewRole').value
+    })
+  });
+  if (!formValues) return;
+
+  try {
+    const res = await callAPI('addUser', formValues);
+    await Swal.fire({ icon: 'success', title: 'สำเร็จ', text: res.message });
+    await loadUsers();
+  } catch (err) {
+    Swal.fire({ icon: 'error', title: 'เพิ่มผู้ใช้ไม่สำเร็จ', text: escapeHtml(err.message) });
+  }
+}
+
+async function openEditUserModal(u) {
+  const { value: formValues } = await Swal.fire({
+    title: `แก้ไขผู้ใช้ ${escapeHtml(u.username)}`,
+    html: `
+      <div class="text-left space-y-3 text-sm">
+        <div>
+          <label class="block text-xs font-medium mb-1">ชื่อที่แสดง</label>
+          <input id="swalEditDisplayName" class="w-full border rounded-lg px-3 py-2" value="${escapeHtml(u.displayName)}" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium mb-1">สิทธิ์ (Role)</label>
+          <select id="swalEditRole" class="w-full border rounded-lg px-3 py-2">
+            <option value="USER" ${u.role === 'USER' ? 'selected' : ''}>USER</option>
+            <option value="ADMIN" ${u.role === 'ADMIN' ? 'selected' : ''}>ADMIN</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-medium mb-1">สถานะ</label>
+          <select id="swalEditUserStatus" class="w-full border rounded-lg px-3 py-2">
+            <option value="ACTIVE" ${u.status === 'ACTIVE' ? 'selected' : ''}>ACTIVE (ใช้งานอยู่)</option>
+            <option value="DISABLED" ${u.status === 'DISABLED' ? 'selected' : ''}>DISABLED (ระงับการใช้งาน)</option>
+          </select>
+        </div>
+      </div>
+    `,
+    showCancelButton: true,
+    confirmButtonText: 'บันทึก',
+    cancelButtonText: 'ยกเลิก',
+    preConfirm: () => ({
+      userId: u.id,
+      displayName: document.getElementById('swalEditDisplayName').value.trim(),
+      role: document.getElementById('swalEditRole').value,
+      status: document.getElementById('swalEditUserStatus').value
+    })
+  });
+  if (!formValues) return;
+
+  try {
+    const res = await callAPI('updateUser', formValues);
+    await Swal.fire({ icon: 'success', title: 'สำเร็จ', text: res.message });
+    await loadUsers();
+  } catch (err) {
+    Swal.fire({ icon: 'error', title: 'อัปเดตไม่สำเร็จ', text: escapeHtml(err.message) });
+  }
+}
+
+async function openResetPasswordModal(u) {
+  const { value: newPassword } = await Swal.fire({
+    title: `ตั้งรหัสผ่านใหม่ให้ ${escapeHtml(u.username)}`,
+    input: 'password',
+    inputPlaceholder: 'กรอกรหัสผ่านใหม่ (อย่างน้อย 4 ตัวอักษร)',
+    showCancelButton: true,
+    confirmButtonText: 'บันทึกรหัสผ่าน',
+    cancelButtonText: 'ยกเลิก'
+  });
+  if (!newPassword) return;
+
+  try {
+    const res = await callAPI('resetUserPassword', { userId: u.id, newPassword });
+    await Swal.fire({ icon: 'success', title: 'สำเร็จ', text: res.message });
+  } catch (err) {
+    Swal.fire({ icon: 'error', title: 'ตั้งรหัสผ่านไม่สำเร็จ', text: escapeHtml(err.message) });
+  }
+}
+
+async function deleteUser(u) {
+  const confirmRes = await Swal.fire({
+    icon: 'warning',
+    title: `ลบผู้ใช้ ${escapeHtml(u.username)}?`,
+    text: 'ต้องการลบบัญชีผู้ใช้นี้ออกจากระบบหรือไม่',
+    showCancelButton: true,
+    confirmButtonColor: '#e11d48',
+    confirmButtonText: 'ลบผู้ใช้',
+    cancelButtonText: 'ยกเลิก'
+  });
+  if (!confirmRes.isConfirmed) return;
+
+  try {
+    const res = await callAPI('deleteUser', { userId: u.id });
+    await Swal.fire({ icon: 'success', title: 'ลบสำเร็จ', text: res.message });
+    await loadUsers();
   } catch (err) {
     Swal.fire({ icon: 'error', title: 'ลบไม่สำเร็จ', text: escapeHtml(err.message) });
   }
@@ -545,17 +902,15 @@ async function openEditLoanModal(loan) {
     showCancelButton: true,
     confirmButtonText: 'บันทึกการแก้ไข',
     cancelButtonText: 'ยกเลิก',
-    preConfirm: () => {
-      return {
-        loanId: loan.id,
-        contractName: document.getElementById('swalContractName').value.trim(),
-        principal: Number(document.getElementById('swalPrincipal').value),
-        monthlyRate: Number(document.getElementById('swalRatePct').value) / 100,
-        dueDay: Number(document.getElementById('swalDueDay').value),
-        startDate: document.getElementById('swalStartDate').value.trim(),
-        status: document.getElementById('swalStatus').value
-      };
-    }
+    preConfirm: () => ({
+      loanId: loan.id,
+      contractName: document.getElementById('swalContractName').value.trim(),
+      principal: Number(document.getElementById('swalPrincipal').value),
+      monthlyRate: Number(document.getElementById('swalRatePct').value) / 100,
+      dueDay: Number(document.getElementById('swalDueDay').value),
+      startDate: document.getElementById('swalStartDate').value.trim(),
+      status: document.getElementById('swalStatus').value
+    })
   });
 
   if (!formValues) return;
@@ -572,7 +927,7 @@ async function openEditLoanModal(loan) {
 async function deleteLoan(loan) {
   const result = await Swal.fire({
     icon: 'warning',
-    title: `ลบสัญญา ${loan.id}?`,
+    title: `ลบสัญญา ${escapeHtml(loan.id)}?`,
     text: `ต้องการลบ "${loan.contractName}" ออกจากฐานข้อมูลหรือไม่`,
     input: 'checkbox',
     inputPlaceholder: 'ลบประวัติธุรกรรมทั้งหมดของสัญญานี้ด้วย',
@@ -601,8 +956,8 @@ async function initDatabase(seedDemo) {
     icon: 'question',
     title: seedDemo ? 'นำเข้าข้อมูลเริ่มต้น 6 สัญญา?' : 'ตรวจสอบ / สร้างแท็บฐานข้อมูล?',
     text: seedDemo
-      ? 'ระบบจะสร้างแท็บ Loans & Transactions (ถ้ายังไม่มี) และเพิ่มสัญญา LN-001 ถึง LN-006 หากแท็บ Loans ยังว่างอยู่'
-      : 'ระบบจะสร้างแท็บ Loans และ Transactions พร้อมหัวคอลัมน์ให้อัตโนมัติ',
+      ? 'ระบบจะสร้างแท็บ Loans, Transactions, Users (ถ้ายังไม่มี) และเพิ่มสัญญา LN-001 ถึง LN-006 หากแท็บ Loans ยังว่างอยู่'
+      : 'ระบบจะสร้างแท็บ Loans, Transactions และ Users พร้อมหัวคอลัมน์ให้อัตโนมัติ',
     showCancelButton: true,
     confirmButtonText: 'ดำเนินการ',
     cancelButtonText: 'ยกเลิก'
@@ -613,6 +968,7 @@ async function initDatabase(seedDemo) {
     const res = await callAPI('initDatabase', { seedDemo });
     await Swal.fire({ icon: 'success', title: 'สำเร็จ', text: res.message });
     await loadDashboard();
+    await loadUsers();
   } catch (err) {
     Swal.fire({ icon: 'error', title: 'ดำเนินการไม่สำเร็จ', text: escapeHtml(err.message) });
   }
@@ -635,9 +991,113 @@ function downloadCsv(filename, headers, rows) {
   URL.revokeObjectURL(url);
 }
 
-// Event Listeners
+// ==================== EVENT LISTENERS ====================
+
+document.getElementById('loginEnvSelect').addEventListener('change', (e) => {
+  const env = e.target.value;
+  document.getElementById('setupEnvLabel').textContent = env.toUpperCase();
+  document.getElementById('setupGasUrl').value = getGasUrl(env);
+});
+
+document.getElementById('btnToggleSetup').addEventListener('click', () => {
+  document.getElementById('firstTimeSetupBox').classList.toggle('hidden');
+});
+
+document.getElementById('btnSaveSetupUrl').addEventListener('click', () => {
+  const env = document.getElementById('loginEnvSelect').value;
+  const url = document.getElementById('setupGasUrl').value.trim();
+  if (!url.startsWith('https://')) {
+    Swal.fire({ icon: 'warning', title: 'URL ไม่ถูกต้อง', text: 'กรุณากรอก URL ที่ขึ้นต้นด้วย https://' });
+    return;
+  }
+  localStorage.setItem(`gas_url_${env}`, url);
+  Swal.fire({ icon: 'success', title: 'บันทึก URL แล้ว', text: `บันทึก Web App URL สำหรับ ${env.toUpperCase()} เรียบร้อย` });
+});
+
+document.getElementById('loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = document.getElementById('btnLoginSubmit');
+  btn.disabled = true;
+  btn.textContent = 'กำลังเข้าสู่ระบบ...';
+
+  const env = document.getElementById('loginEnvSelect').value === 'production' ? 'production' : 'uat';
+  const username = document.getElementById('loginUsername').value.trim();
+  const password = document.getElementById('loginPassword').value;
+
+  try {
+    const res = await callAPI('login', { username, password }, { env, skipAuth: true });
+    saveSession(env, res.data.sessionToken, res.data.user);
+    document.getElementById('loginPassword').value = '';
+    applyRoleUI();
+    await loadDashboard();
+  } catch (err) {
+    Swal.fire({ icon: 'error', title: 'เข้าสู่ระบบไม่สำเร็จ', text: escapeHtml(err.message) });
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'เข้าสู่ระบบ';
+  }
+});
+
+document.getElementById('btnLogout').addEventListener('click', async () => {
+  try {
+    if (appState.sessionToken) {
+      await callAPI('logout', {});
+    }
+  } catch (_) {}
+  clearSession();
+  showLoginScreen();
+});
+
+document.getElementById('btnChangeMyPass').addEventListener('click', async () => {
+  const { value: formValues } = await Swal.fire({
+    title: 'เปลี่ยนรหัสผ่านของฉัน',
+    html: `
+      <div class="text-left space-y-3 text-sm">
+        <div>
+          <label class="block text-xs font-medium mb-1">รหัสผ่านเดิม</label>
+          <input id="swalOldPass" type="password" class="w-full border rounded-lg px-3 py-2" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium mb-1">รหัสผ่านใหม่ (อย่างน้อย 4 ตัวอักษร)</label>
+          <input id="swalMyNewPass" type="password" class="w-full border rounded-lg px-3 py-2" />
+        </div>
+      </div>
+    `,
+    showCancelButton: true,
+    confirmButtonText: 'บันทึกรหัสผ่าน',
+    cancelButtonText: 'ยกเลิก',
+    preConfirm: () => ({
+      oldPassword: document.getElementById('swalOldPass').value,
+      newPassword: document.getElementById('swalMyNewPass').value
+    })
+  });
+  if (!formValues) return;
+
+  try {
+    const res = await callAPI('changeMyPassword', formValues);
+    await Swal.fire({ icon: 'success', title: 'สำเร็จ', text: res.message });
+  } catch (err) {
+    Swal.fire({ icon: 'error', title: 'เปลี่ยนรหัสผ่านไม่สำเร็จ', text: escapeHtml(err.message) });
+  }
+});
+
 document.getElementById('tabBtnDashboard').addEventListener('click', () => switchTab('dashboard'));
 document.getElementById('tabBtnAdmin').addEventListener('click', () => switchTab('admin'));
+
+document.getElementById('btnSaveGasUrls').addEventListener('click', () => {
+  const uatUrl = document.getElementById('adminUrlUat').value.trim();
+  const prodUrl = document.getElementById('adminUrlProd').value.trim();
+  const token = document.getElementById('adminMasterToken').value.trim();
+
+  if (uatUrl) localStorage.setItem('gas_url_uat', uatUrl);
+  if (prodUrl) localStorage.setItem('gas_url_production', prodUrl);
+  if (token) sessionStorage.setItem(`api_token_${getActiveEnv()}`, token);
+
+  Swal.fire({ icon: 'success', title: 'บันทึกการตั้งค่าแล้ว', text: 'อัปเดต URL การเชื่อมต่อ Google Apps Script เรียบร้อย' });
+});
+
+document.getElementById('btnTestSheetConn').addEventListener('click', testGoogleSheetsConnection);
+document.getElementById('btnAddUserModal').addEventListener('click', openAddUserModal);
 
 document.getElementById('txLoanId').addEventListener('change', suggestTxAmount);
 document.getElementById('txType').addEventListener('change', suggestTxAmount);
@@ -722,8 +1182,12 @@ document.getElementById('loanForm').addEventListener('submit', async (e) => {
   }
 });
 
-document.getElementById('envSelect').addEventListener('change', () => {
-  const env = getActiveEnv();
-  document.getElementById('tokenInput').value = sessionStorage.getItem(`api_token_${env}`) || '';
-});
 document.getElementById('btnRefresh').addEventListener('click', loadDashboard);
+
+// เริ่มต้นตรวจสอบ Session เมื่อโหลดหน้า
+if (restoreSession()) {
+  applyRoleUI();
+  loadDashboard();
+} else {
+  showLoginScreen();
+}

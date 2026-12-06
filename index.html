@@ -8,41 +8,106 @@
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 </head>
 <body class="bg-slate-100 text-slate-800 min-h-screen p-4 md:p-8">
-  <div class="max-w-6xl mx-auto space-y-6">
 
-    <!-- ส่วนหัว + ตัวเลือก UAT/Prod + API Token -->
-    <div class="bg-white rounded-xl shadow p-5 flex flex-wrap items-center justify-between gap-4">
-      <div>
-        <h1 class="text-xl font-bold text-slate-900">ระบบจัดการสัญญาเงินกู้และดอกเบี้ยรับ</h1>
-        <p class="text-sm text-slate-500">เชื่อมต่อฐานข้อมูล Google Sheets ผ่าน Google Apps Script</p>
+  <!-- ==================== LOGIN SCREEN ==================== -->
+  <div id="loginSection" class="max-w-md mx-auto mt-8 bg-white rounded-2xl shadow-lg p-6 md:p-8 space-y-5">
+    <div class="text-center space-y-1">
+      <div class="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-blue-50 text-blue-600 font-bold text-xl mb-1">
+        ฿
       </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <select id="envSelect" class="border rounded-lg px-3 py-1.5 text-sm font-semibold bg-amber-50 text-amber-900">
+      <h1 class="text-xl font-bold text-slate-900">เข้าสู่ระบบจัดการสัญญาเงินกู้</h1>
+      <p class="text-xs text-slate-500">กรุณาเข้าสู่ระบบด้วยบัญชีผู้ใช้งาน (User / Admin)</p>
+    </div>
+
+    <form id="loginForm" class="space-y-4">
+      <div>
+        <label class="block text-xs font-medium mb-1">สภาพแวดล้อม (Environment)</label>
+        <select id="loginEnvSelect" class="w-full border rounded-lg px-3 py-2 text-sm font-semibold bg-amber-50 text-amber-900">
           <option value="uat" selected>UAT (ทดสอบ)</option>
           <option value="production">Production (ใช้งานจริง)</option>
         </select>
-        <input id="tokenInput" type="password" placeholder="กรอก API Token"
-               class="border rounded-lg px-3 py-1.5 text-sm w-44" />
+      </div>
+      <div>
+        <label class="block text-xs font-medium mb-1">ชื่อผู้ใช้ (Username)</label>
+        <input id="loginUsername" type="text" required autocomplete="username" placeholder="เช่น admin หรือ user1"
+               class="w-full border rounded-lg px-3 py-2 text-sm" />
+      </div>
+      <div>
+        <label class="block text-xs font-medium mb-1">รหัสผ่าน (Password)</label>
+        <input id="loginPassword" type="password" required autocomplete="current-password" placeholder="กรอกรหัสผ่าน"
+               class="w-full border rounded-lg px-3 py-2 text-sm" />
+      </div>
+      <button id="btnLoginSubmit" type="submit"
+              class="w-full bg-blue-600 text-white py-2.5 rounded-lg text-sm font-semibold hover:bg-blue-700 disabled:opacity-50">
+        เข้าสู่ระบบ
+      </button>
+    </form>
+
+    <div class="border-t pt-3">
+      <button id="btnToggleSetup" type="button" class="text-xs text-slate-500 hover:text-slate-800 underline">
+        ตั้งค่า URL Google Apps Script (สำหรับ Admin ครั้งแรก)
+      </button>
+      <div id="firstTimeSetupBox" class="hidden mt-3 space-y-2 bg-slate-50 p-3 rounded-lg border text-xs">
+        <label class="block font-medium text-slate-700">GAS Web App URL (<span id="setupEnvLabel">UAT</span>)</label>
+        <input id="setupGasUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec"
+               class="w-full border rounded px-2.5 py-1.5 text-xs bg-white" />
+        <div class="flex gap-2">
+          <button id="btnSaveSetupUrl" type="button" class="bg-slate-800 text-white px-3 py-1.5 rounded hover:bg-slate-700">
+            บันทึก URL
+          </button>
+        </div>
+        <p class="text-[11px] text-slate-500">
+          * หากเพิ่งสร้างฐานข้อมูลใหม่ บัญชีเริ่มต้นคือ <code>admin</code> / <code>admin1234</code>
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MAIN APP SECTION ==================== -->
+  <div id="appSection" class="hidden max-w-6xl mx-auto space-y-6">
+
+    <!-- ส่วนหัว: แสดงข้อมูลผู้ใช้ สิทธิ์ สภาพแวดล้อม และปุ่ม Logout -->
+    <div class="bg-white rounded-xl shadow p-5 flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <div class="flex items-center gap-2">
+          <h1 class="text-xl font-bold text-slate-900">ระบบจัดการสัญญาเงินกู้และดอกเบี้ยรับ</h1>
+          <span id="headerEnvBadge" class="px-2 py-0.5 rounded text-xs font-bold bg-amber-100 text-amber-800">UAT</span>
+        </div>
+        <p id="headerSubtitle" class="text-sm text-slate-500">ภาพรวมพอร์ตสัญญาเงินกู้และดอกเบี้ยรับ</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="text-right mr-1">
+          <div id="headerUserName" class="text-sm font-semibold text-slate-800">-</div>
+          <div id="headerUserRole" class="text-xs font-medium text-slate-500">-</div>
+        </div>
+        <button id="btnChangeMyPass" type="button"
+                class="border border-slate-300 text-slate-700 px-3 py-1.5 rounded-lg text-xs font-medium hover:bg-slate-50">
+          เปลี่ยนรหัสผ่าน
+        </button>
         <button id="btnRefresh" type="button"
-                class="bg-slate-800 text-white px-4 py-1.5 rounded-lg text-sm hover:bg-slate-700 disabled:opacity-50">
-          เชื่อมต่อ / รีเฟรช
+                class="bg-slate-800 text-white px-3.5 py-1.5 rounded-lg text-xs font-medium hover:bg-slate-700 disabled:opacity-50">
+          รีเฟรชข้อมูล
+        </button>
+        <button id="btnLogout" type="button"
+                class="bg-rose-50 text-rose-700 border border-rose-200 px-3 py-1.5 rounded-lg text-xs font-medium hover:bg-rose-100">
+          ออกจากระบบ
         </button>
       </div>
     </div>
 
-    <!-- แถบเมนูสลับหน้า (Dashboard / Admin) -->
+    <!-- แถบเมนูสลับหน้า (User เห็นเฉพาะ Dashboard / Admin เห็นทั้ง Dashboard และ Admin) -->
     <div class="flex gap-2 border-b border-slate-200">
       <button id="tabBtnDashboard" type="button"
               class="px-4 py-2 text-sm font-semibold rounded-t-lg bg-white text-blue-700 border border-b-0 border-slate-200">
         ภาพรวม & บันทึกรายการ
       </button>
       <button id="tabBtnAdmin" type="button"
-              class="px-4 py-2 text-sm font-semibold rounded-t-lg text-slate-600 hover:text-slate-900 hover:bg-slate-200/60">
+              class="hidden px-4 py-2 text-sm font-semibold rounded-t-lg text-slate-600 hover:text-slate-900 hover:bg-slate-200/60">
         จัดการหลังบ้าน (Admin)
       </button>
     </div>
 
-    <!-- ==================== TAB 1: DASHBOARD ==================== -->
+    <!-- ==================== TAB 1: DASHBOARD (USER & ADMIN) ==================== -->
     <div id="panelDashboard" class="space-y-6">
 
       <!-- การ์ดสรุป KPI -->
@@ -67,15 +132,15 @@
 
       <!-- แจ้งเตือนรายการครบกำหนดชำระเดือนนี้ -->
       <div id="dueAlertBox" class="hidden bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-2">
-        <div class="flex items-center justify-between">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <h2 class="text-sm font-bold text-amber-900">แจ้งเตือนดอกเบี้ยประจำงวดเดือน <span id="dueAlertPeriod"></span></h2>
           <span class="text-xs text-amber-700">คลิก "บันทึกรับดอกเบี้ย" เพื่อเติมข้อมูลลงฟอร์มอัตโนมัติ</span>
         </div>
         <div id="dueAlertList" class="grid grid-cols-1 md:grid-cols-2 gap-2"></div>
       </div>
 
-      <!-- ฟอร์มบันทึกรับดอกเบี้ย / คืนเงินต้น และเพิ่มสัญญาใหม่ -->
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <!-- ฟอร์มบันทึกรับเงิน (User+Admin) และเพิ่มสัญญาใหม่ (Admin เท่านั้น) -->
+      <div id="formsGrid" class="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <!-- ฟอร์ม 1: บันทึกรับเงิน -->
         <form id="txForm" class="bg-white rounded-xl shadow p-5 space-y-4">
           <h2 class="text-base font-bold text-slate-900">บันทึกรับดอกเบี้ย / คืนเงินต้น</h2>
@@ -116,9 +181,12 @@
           </button>
         </form>
 
-        <!-- ฟอร์ม 2: เพิ่มสัญญาใหม่ -->
-        <form id="loanForm" class="bg-white rounded-xl shadow p-5 space-y-4">
-          <h2 class="text-base font-bold text-slate-900">เพิ่มสัญญาเงินกู้ใหม่</h2>
+        <!-- ฟอร์ม 2: เพิ่มสัญญาใหม่ (แสดงเฉพาะ Admin) -->
+        <form id="loanForm" class="hidden bg-white rounded-xl shadow p-5 space-y-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-base font-bold text-slate-900">เพิ่มสัญญาเงินกู้ใหม่</h2>
+            <span class="text-[11px] px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-semibold">Admin</span>
+          </div>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div class="sm:col-span-2">
               <label class="block text-xs font-medium mb-1">ชื่อ/รายละเอียดสัญญา</label>
@@ -210,7 +278,7 @@
                 <th class="p-3">งวดเดือน</th>
                 <th class="p-3 text-right">ยอดเงิน (บาท)</th>
                 <th class="p-3">หมายเหตุ</th>
-                <th class="p-3 text-center">จัดการ</th>
+                <th id="txActionColHeader" class="p-3 text-center">จัดการ</th>
               </tr>
             </thead>
             <tbody id="txTableBody" class="divide-y"></tbody>
@@ -222,63 +290,128 @@
     <!-- ==================== TAB 2: ADMIN MANAGEMENT ==================== -->
     <div id="panelAdmin" class="hidden space-y-6">
 
-      <!-- สถานะระบบ & การตั้งค่าฐานข้อมูล -->
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div class="bg-white rounded-xl shadow p-5 space-y-3">
-          <h2 class="text-base font-bold text-slate-900">สถานะระบบหลังบ้าน (Backend Status)</h2>
-          <div class="grid grid-cols-2 gap-3 text-sm">
-            <div class="bg-slate-50 p-3 rounded-lg">
-              <div class="text-xs text-slate-500">Environment</div>
-              <div id="adminEnvTag" class="font-bold text-slate-900 mt-0.5">-</div>
-            </div>
-            <div class="bg-slate-50 p-3 rounded-lg">
-              <div class="text-xs text-slate-500">โครงสร้างชีต (Schema)</div>
-              <div id="adminSchemaStatus" class="font-bold text-slate-900 mt-0.5">-</div>
-            </div>
-            <div class="bg-slate-50 p-3 rounded-lg">
-              <div class="text-xs text-slate-500">จำนวนสัญญา / ธุรกรรม</div>
-              <div id="adminCounts" class="font-bold text-slate-900 mt-0.5">-</div>
-            </div>
-            <div class="bg-slate-50 p-3 rounded-lg">
-              <div class="text-xs text-slate-500">เวลาเซิร์ฟเวอร์ล่าสุด</div>
-              <div id="adminServerTime" class="font-bold text-slate-900 mt-0.5">-</div>
-            </div>
+      <!-- 1. การเชื่อมต่อฐานข้อมูล Google Sheets ผ่าน Google Apps Script -->
+      <div class="bg-white rounded-xl shadow p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+          <div>
+            <h2 class="text-base font-bold text-slate-900">เชื่อมต่อฐานข้อมูล Google Sheets ผ่าน Google Apps Script</h2>
+            <p class="text-xs text-slate-500">จัดการ URL ของ Web App, ทดสอบการเชื่อมต่อ Google Sheets จริง และตั้งค่าโครงสร้างแท็บ</p>
           </div>
+          <span id="adminConnBadge" class="px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-600">
+            รอตรวจสอบ
+          </span>
         </div>
 
-        <div class="bg-white rounded-xl shadow p-5 space-y-3">
-          <h2 class="text-base font-bold text-slate-900">จัดการฐานข้อมูล & ส่งออกข้อมูล (Tools)</h2>
-          <p class="text-xs text-slate-500">
-            สร้างแท็บ <code>Loans</code> และ <code>Transactions</code> บน Google Sheets อัตโนมัติ หรือส่งออกข้อมูลเป็นไฟล์ CSV
-          </p>
-          <div class="flex flex-wrap gap-2 pt-1">
-            <button id="btnInitSchema" type="button"
-                    class="bg-slate-800 text-white px-3.5 py-2 rounded-lg text-xs font-medium hover:bg-slate-700">
-              ตรวจสอบ / สร้างแท็บฐานข้อมูล
-            </button>
-            <button id="btnSeedDemo" type="button"
-                    class="bg-amber-600 text-white px-3.5 py-2 rounded-lg text-xs font-medium hover:bg-amber-700">
-              นำเข้าข้อมูลเริ่มต้น 6 สัญญา
-            </button>
-            <button id="btnExportLoans" type="button"
-                    class="bg-emerald-600 text-white px-3.5 py-2 rounded-lg text-xs font-medium hover:bg-emerald-700">
-              Export สัญญา (CSV)
-            </button>
-            <button id="btnExportTxs" type="button"
-                    class="bg-blue-600 text-white px-3.5 py-2 rounded-lg text-xs font-medium hover:bg-blue-700">
-              Export ธุรกรรม (CSV)
-            </button>
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 text-sm">
+          <div class="space-y-3">
+            <div>
+              <label class="block text-xs font-medium mb-1">Google Apps Script Web App URL (UAT)</label>
+              <input id="adminUrlUat" type="url" placeholder="https://script.google.com/macros/s/.../exec"
+                     class="w-full border rounded-lg px-3 py-2 text-xs font-mono" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium mb-1">Google Apps Script Web App URL (Production)</label>
+              <input id="adminUrlProd" type="url" placeholder="https://script.google.com/macros/s/.../exec"
+                     class="w-full border rounded-lg px-3 py-2 text-xs font-mono" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium mb-1">Master API Token (สำหรับทดสอบหรือกู้คืนระบบ)</label>
+              <input id="adminMasterToken" type="password" placeholder="กรอก API_TOKEN_UAT หรือ API_TOKEN_PROD (ถ้าต้องการ)"
+                     class="w-full border rounded-lg px-3 py-2 text-xs" />
+            </div>
+            <div class="flex flex-wrap gap-2 pt-1">
+              <button id="btnSaveGasUrls" type="button"
+                      class="bg-slate-800 text-white px-3.5 py-2 rounded-lg text-xs font-medium hover:bg-slate-700">
+                บันทึกการตั้งค่า URL
+              </button>
+              <button id="btnTestSheetConn" type="button"
+                      class="bg-indigo-600 text-white px-3.5 py-2 rounded-lg text-xs font-medium hover:bg-indigo-700">
+                ทดสอบเชื่อมต่อ Google Sheets จริง
+              </button>
+            </div>
+          </div>
+
+          <!-- ผลการวินิจฉัยการเชื่อมต่อจริง -->
+          <div class="bg-slate-50 border rounded-xl p-4 space-y-3">
+            <div class="text-xs font-bold text-slate-700">ผลการตรวจสอบฐานข้อมูล Google Sheets</div>
+            <div class="grid grid-cols-2 gap-2 text-xs">
+              <div class="bg-white p-2.5 rounded border">
+                <div class="text-slate-400">Environment</div>
+                <div id="adminEnvTag" class="font-bold text-slate-900 mt-0.5">-</div>
+              </div>
+              <div class="bg-white p-2.5 rounded border">
+                <div class="text-slate-400">ชื่อไฟล์ Google Sheet</div>
+                <div id="adminSheetName" class="font-bold text-slate-900 mt-0.5 truncate">-</div>
+              </div>
+              <div class="bg-white p-2.5 rounded border">
+                <div class="text-slate-400">โครงสร้างแท็บ (Schema)</div>
+                <div id="adminSchemaStatus" class="font-bold text-slate-900 mt-0.5">-</div>
+              </div>
+              <div class="bg-white p-2.5 rounded border">
+                <div class="text-slate-400">จำนวนข้อมูล / เวลา</div>
+                <div id="adminCounts" class="font-bold text-slate-900 mt-0.5">-</div>
+              </div>
+            </div>
+            <div id="adminSheetDiagDetail" class="text-xs text-slate-600">
+              กด "ทดสอบเชื่อมต่อ Google Sheets จริง" เพื่อตรวจสอบสิทธิ์ <code>SpreadsheetApp.openById()</code> และแท็บทั้งหมด
+            </div>
+            <div class="flex flex-wrap gap-2 pt-1">
+              <button id="btnInitSchema" type="button"
+                      class="bg-slate-800 text-white px-3 py-1.5 rounded-lg text-xs font-medium hover:bg-slate-700">
+                สร้างแท็บ Loans / Transactions / Users
+              </button>
+              <button id="btnSeedDemo" type="button"
+                      class="bg-amber-600 text-white px-3 py-1.5 rounded-lg text-xs font-medium hover:bg-amber-700">
+                นำเข้าข้อมูลเริ่มต้น 6 สัญญา
+              </button>
+              <button id="btnExportLoans" type="button"
+                      class="bg-emerald-600 text-white px-3 py-1.5 rounded-lg text-xs font-medium hover:bg-emerald-700">
+                Export สัญญา (CSV)
+              </button>
+              <button id="btnExportTxs" type="button"
+                      class="bg-blue-600 text-white px-3 py-1.5 rounded-lg text-xs font-medium hover:bg-blue-700">
+                Export ธุรกรรม (CSV)
+              </button>
+            </div>
           </div>
         </div>
       </div>
 
-      <!-- ตารางจัดการสัญญา (แก้ไข / ลบ) -->
+      <!-- 2. จัดการผู้ใช้งาน & รหัสผ่าน (User Management) -->
       <div class="bg-white rounded-xl shadow overflow-hidden">
-        <div class="p-4 border-b flex items-center justify-between">
+        <div class="p-4 border-b flex flex-wrap items-center justify-between gap-2">
           <div>
-            <div class="font-bold text-slate-900">จัดการสัญญาเงินกู้ (แก้ไข / ลบ)</div>
-            <div class="text-xs text-slate-500">แก้ไขรายละเอียดเงินต้น ดอกเบี้ย วันครบกำหนด หรือลบสัญญา</div>
+            <div class="font-bold text-slate-900">จัดการผู้ใช้งานและรหัสผ่าน (User Management)</div>
+            <div class="text-xs text-slate-500">เพิ่มบัญชีผู้ใช้งาน กำหนดสิทธิ์ (Admin / User) รีเซ็ตรหัสผ่าน หรือระงับสิทธิ์</div>
           </div>
+          <button id="btnAddUserModal" type="button"
+                  class="bg-blue-600 text-white px-3.5 py-2 rounded-lg text-xs font-semibold hover:bg-blue-700">
+            + เพิ่มผู้ใช้งานใหม่
+          </button>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm text-left">
+            <thead class="bg-slate-50 border-b text-slate-600">
+              <tr>
+                <th class="p-3">รหัส</th>
+                <th class="p-3">Username</th>
+                <th class="p-3">ชื่อที่แสดง</th>
+                <th class="p-3 text-center">สิทธิ์ (Role)</th>
+                <th class="p-3 text-center">สถานะ</th>
+                <th class="p-3 text-center">วันที่สร้าง</th>
+                <th class="p-3 text-center">จัดการ</th>
+              </tr>
+            </thead>
+            <tbody id="adminUserTableBody" class="divide-y"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 3. ตารางจัดการสัญญา (แก้ไข / ลบ) -->
+      <div class="bg-white rounded-xl shadow overflow-hidden">
+        <div class="p-4 border-b">
+          <div class="font-bold text-slate-900">จัดการสัญญาเงินกู้ (แก้ไข / ลบ)</div>
+          <div class="text-xs text-slate-500">แก้ไขรายละเอียดเงินต้น ดอกเบี้ย วันครบกำหนด หรือลบสัญญา</div>
         </div>
         <div class="overflow-x-auto">
           <table class="w-full text-sm text-left">

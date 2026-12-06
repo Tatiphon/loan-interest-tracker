@@ -24,6 +24,7 @@ const ALLOWED_POST_ACTIONS = [
   'deleteLoan',
   'updateLoanStatus',
   'addTransaction',
+  'addTransactionsBatch',
   'updateTransaction',
   'deleteTransaction',
   'initDatabase'
@@ -31,7 +32,8 @@ const ALLOWED_POST_ACTIONS = [
 const MAX_PAYLOAD_BYTES = 50000;
 const SESSION_TTL_SECONDS = 21600; // 6 ชั่วโมง
 
-const LOAN_HEADERS = ['ID', 'ContractName', 'Principal', 'MonthlyRate', 'DueDay', 'StartDate', 'Status'];
+const LOAN_HEADERS = ['ID', 'ContractName', 'Principal', 'MonthlyRate', 'DueDay', 'StartDate', 'Status', 'DebtorName'];
+const MAX_BATCH_ITEMS = 120;
 const TX_HEADERS = ['ID', 'Env', 'LoanID', 'TxType', 'TxDate', 'PeriodMonth', 'Amount', 'Note', 'RefHash'];
 const USER_HEADERS = ['ID', 'Username', 'PasswordHash', 'Salt', 'DisplayName', 'Role', 'Status', 'CreatedAt'];
 
@@ -302,6 +304,10 @@ function doPost(e) {
       case 'addTransaction':
         result = handleAddTransaction_(cfg.sheetId, cfg.envTag, payload, auth);
         message = 'บันทึกรายการรับเงินเรียบร้อยแล้ว';
+        break;
+      case 'addTransactionsBatch':
+        result = handleAddTransactionsBatch_(cfg.sheetId, cfg.envTag, payload, auth);
+        message = `บันทึกรับดอกเบี้ย ${result.count} งวดเรียบร้อยแล้ว`;
         break;
       case 'updateTransaction':
         requireAdmin_(auth);
@@ -670,6 +676,21 @@ function getTodayParts_() {
   };
 }
 
+/** ตรวจให้แท็บ Loans มีคอลัมน์ DebtorName (คอลัมน์ที่ 8) สำหรับชีตเดิมที่สร้างไว้ก่อนหน้า */
+function ensureLoanColumns_(loansSheet) {
+  if (!loansSheet) return;
+  const need = LOAN_HEADERS.length;
+  if (loansSheet.getMaxColumns() < need) {
+    loansSheet.insertColumnsAfter(loansSheet.getMaxColumns(), need - loansSheet.getMaxColumns());
+  }
+  if (loansSheet.getLastRow() >= 1) {
+    const cell = loansSheet.getRange(1, need);
+    if (String(cell.getValue()).trim() !== LOAN_HEADERS[need - 1]) {
+      cell.setValue(LOAN_HEADERS[need - 1]).setFontWeight('bold');
+    }
+  }
+}
+
 /** บังคับคอลัมน์วันที่/งวดให้เป็นข้อความ เพื่อกัน Google Sheets แปลงเป็น Date อัตโนมัติ */
 function applyTextFormats_(loansSheet, txSheet) {
   try {
@@ -756,8 +777,9 @@ function handleGetDashboard_(sheetId, envTag, auth) {
   const txSheet = ss.getSheetByName('Transactions');
   const usersSheet = ss.getSheetByName('Users');
 
+  ensureLoanColumns_(loansSheet);
   const loanRows = loansSheet && loansSheet.getLastRow() > 1
-    ? loansSheet.getRange(2, 1, loansSheet.getLastRow() - 1, 7).getValues()
+    ? loansSheet.getRange(2, 1, loansSheet.getLastRow() - 1, 8).getValues()
     : [];
   const txRows = txSheet && txSheet.getLastRow() > 1
     ? txSheet.getRange(2, 1, txSheet.getLastRow() - 1, 9).getValues()
@@ -810,6 +832,7 @@ function handleGetDashboard_(sheetId, envTag, auth) {
     return {
       id,
       contractName: String(r[1]),
+      debtorName: String(r[7] || ''),
       principal,
       monthlyRate,
       dueDay,
@@ -865,6 +888,7 @@ function validateLoanPayload_(payload) {
   const principal = Number(payload.principal);
   const monthlyRate = Number(payload.monthlyRate);
   const dueDay = Number(payload.dueDay);
+  const debtorName = sanitizeCell_(payload.debtorName, 200);
   const startDate = sanitizeCell_(payload.startDate, 20) ||
     Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
 
@@ -878,7 +902,7 @@ function validateLoanPayload_(payload) {
     throw validationError_('วันครบกำหนดชำระต้องอยู่ระหว่างวันที่ 1 - 31');
   }
 
-  return { contractName, principal, monthlyRate, dueDay, startDate };
+  return { contractName, debtorName, principal, monthlyRate, dueDay, startDate };
 }
 
 function handleAddLoan_(sheetId, payload) {
@@ -890,7 +914,8 @@ function handleAddLoan_(sheetId, payload) {
   const id = 'LN-' + Utilities.getUuid().slice(0, 6).toUpperCase();
   const newRow = loansSheet.getLastRow() + 1;
   loansSheet.getRange(newRow, 6).setNumberFormat('@');
-  loansSheet.getRange(newRow, 1, 1, 7).setValues([[id, v.contractName, v.principal, v.monthlyRate, v.dueDay, v.startDate, 'ACTIVE']]);
+  ensureLoanColumns_(loansSheet);
+  loansSheet.getRange(newRow, 1, 1, 8).setValues([[id, v.contractName, v.principal, v.monthlyRate, v.dueDay, v.startDate, 'ACTIVE', v.debtorName]]);
   return { id, contractName: v.contractName, principal: v.principal };
 }
 
@@ -912,13 +937,15 @@ function handleUpdateLoan_(sheetId, payload) {
   for (let i = 1; i < rows.length; i++) {
     if (String(rows[i][0]) === loanId) {
       loansSheet.getRange(i + 1, 6).setNumberFormat('@');
-      loansSheet.getRange(i + 1, 2, 1, 6).setValues([[
+      ensureLoanColumns_(loansSheet);
+      loansSheet.getRange(i + 1, 2, 1, 7).setValues([[
         v.contractName,
         v.principal,
         v.monthlyRate,
         v.dueDay,
         v.startDate,
-        status
+        status,
+        v.debtorName
       ]]);
       return { id: loanId, contractName: v.contractName, status };
     }
@@ -1098,6 +1125,59 @@ function handleAddTransaction_(sheetId, envTag, payload, auth) {
   return { id, loanId, txType: v.txType, amount: v.amount, loanStatus };
 }
 
+/** บันทึกรับดอกเบี้ยหลายงวดในครั้งเดียว (เขียนชีตครั้งเดียว เร็วกว่าบันทึกทีละรายการมาก) */
+function handleAddTransactionsBatch_(sheetId, envTag, payload, auth) {
+  const items = Array.isArray(payload.items) ? payload.items : [];
+  if (!items.length) throw validationError_('ไม่มีรายการที่ต้องการบันทึก');
+  if (items.length > MAX_BATCH_ITEMS) {
+    throw validationError_(`บันทึกได้ครั้งละไม่เกิน ${MAX_BATCH_ITEMS} รายการ`);
+  }
+
+  const ss = openSpreadsheet_(sheetId);
+  const loansSheet = ss.getSheetByName('Loans');
+  const txSheet = ss.getSheetByName('Transactions');
+  if (!loansSheet || !txSheet) throw notFoundError_('ไม่พบแท็บ Loans/Transactions กรุณากดตั้งค่าฐานข้อมูลในหน้า Admin');
+
+  const loanIds = {};
+  loansSheet.getDataRange().getValues().slice(1).forEach(r => { loanIds[String(r[0])] = true; });
+
+  const userTag = auth && auth.username ? ` [โดย ${auth.username}]` : '';
+  const rows = items.map((it, idx) => {
+    const loanId = sanitizeCell_(it.loanId, 40);
+    if (!loanId || !loanIds[loanId]) {
+      throw validationError_(`รายการที่ ${idx + 1}: ไม่พบสัญญาเงินกู้`);
+    }
+    let v;
+    try {
+      v = normalizeTxInput_({
+        txType: 'INTEREST',
+        amount: it.amount,
+        txDate: it.txDate,
+        periodMonth: it.periodMonth
+      });
+    } catch (e) {
+      throw validationError_(`รายการที่ ${idx + 1}: ${e.message}`);
+    }
+    const note = sanitizeCell_(sanitizeCell_(it.note, 160) + userTag, 200);
+    return [
+      'TX-' + Utilities.getUuid().slice(0, 8).toUpperCase(),
+      envTag,
+      loanId,
+      v.txType,
+      v.txDate,
+      v.periodMonth,
+      v.amount,
+      note,
+      ''
+    ];
+  });
+
+  const startRow = txSheet.getLastRow() + 1;
+  txSheet.getRange(startRow, 5, rows.length, 2).setNumberFormat('@');
+  txSheet.getRange(startRow, 1, rows.length, 9).setValues(rows);
+  return { count: rows.length, total: rows.reduce((s, r) => s + r[6], 0) };
+}
+
 function handleUpdateTransaction_(sheetId, envTag, payload, auth) {
   const txId = String(payload.txId || '').trim();
   if (!txId) throw validationError_('กรุณาระบุรหัสรายการ');
@@ -1192,6 +1272,7 @@ function handleInitDatabase_(sheetId, envTag, payload) {
     txSheet.getRange(1, 1, 1, TX_HEADERS.length).setFontWeight('bold');
   }
 
+  ensureLoanColumns_(loansSheet);
   ensureUsersSheetWithDefaultAdmin_(ss);
   applyTextFormats_(loansSheet, txSheet);
 

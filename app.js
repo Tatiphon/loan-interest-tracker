@@ -16,9 +16,11 @@ const now = new Date();
 const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 const defaultThaiPeriod = `${now.getFullYear() + 543}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 
-document.getElementById('txDate').value = todayStr;
+attachThaiDate(document.getElementById('txDate'));
+writeDateField('txDate', todayStr);
 document.getElementById('txPeriod').value = defaultThaiPeriod;
-document.getElementById('loanStartDate').value = todayStr;
+attachThaiDate(document.getElementById('loanStartDate'));
+writeDateField('loanStartDate', todayStr);
 
 function getActiveEnv() {
   return appState.env === 'production' ? 'production' : 'uat';
@@ -102,6 +104,107 @@ function stripTxNoteTags(note) {
 
 function firstUnpaidInstallment(loan) {
   return (loan.schedule || []).find(x => x.status !== 'PAID') || null;
+}
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+/** ISO (ค.ศ./พ.ศ.) → 'วว/ดด/พพพพ' (พ.ศ.) สำหรับช่องกรอกวันที่ */
+function isoToThaiInput(iso) {
+  const p = parseYmd(iso);
+  if (!p) return '';
+  return `${pad2(p.d)}/${pad2(p.m)}/${p.y + 543}`;
+}
+
+/** 'วว/ดด/พพพพ' (พ.ศ. หรือ ค.ศ.) → 'YYYY-MM-DD' (ค.ศ.) หรือ null ถ้าไม่ถูกต้อง */
+function thaiInputToIso(str) {
+  const m = String(str || '').trim().match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/);
+  if (!m) return null;
+  const d = Number(m[1]);
+  const mo = Number(m[2]);
+  let y = Number(m[3]);
+  if (y > 2400) y -= 543;
+  const dt = new Date(y, mo - 1, d);
+  if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return null;
+  return `${y}-${pad2(mo)}-${pad2(d)}`;
+}
+
+/** อ่านค่าวันที่จากช่องกรอก: คืน ISO, '' (ว่าง) หรือ null (รูปแบบไม่ถูกต้อง) */
+function readDateField(id) {
+  const el = document.getElementById(id);
+  if (!el) return '';
+  const v = el.value.trim();
+  if (!v) return '';
+  return thaiInputToIso(v);
+}
+
+function writeDateField(id, iso) {
+  const el = document.getElementById(id);
+  if (el) el.value = isoToThaiInput(iso);
+}
+
+/** ทำให้ช่อง input เป็นช่องวันที่แบบไทย วว/ดด/พศ พิมพ์เองได้ + ปุ่มปฏิทิน */
+function attachThaiDate(input) {
+  if (!input || input.dataset.thaiDate === '1') return;
+  input.dataset.thaiDate = '1';
+  input.type = 'text';
+  input.inputMode = 'numeric';
+  input.maxLength = 10;
+  input.autocomplete = 'off';
+  input.placeholder = 'วว/ดด/พพพพ (พ.ศ.)';
+  input.classList.add('pr-10');
+
+  const wrap = document.createElement('div');
+  wrap.className = 'relative';
+  input.parentNode.insertBefore(wrap, input);
+  wrap.appendChild(input);
+
+  const picker = document.createElement('input');
+  picker.type = 'date';
+  picker.tabIndex = -1;
+  picker.className = 'absolute right-0 bottom-0 w-0 h-0 opacity-0 pointer-events-none';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.title = 'เลือกจากปฏิทิน';
+  btn.className = 'absolute inset-y-0 right-0 px-2.5 text-slate-500 hover:text-slate-800';
+  btn.textContent = '📅';
+  wrap.append(btn, picker);
+
+  const fire = () => input.dispatchEvent(new Event('change', { bubbles: true }));
+
+  input.addEventListener('input', (e) => {
+    const v = input.value;
+    if (e.inputType && e.inputType.startsWith('insert') && (/^\d{2}$/.test(v) || /^\d{1,2}\/\d{2}$/.test(v))) {
+      input.value = v + '/';
+    } else if (/^\d{8}$/.test(v)) {
+      input.value = `${v.slice(0, 2)}/${v.slice(2, 4)}/${v.slice(4)}`;
+    }
+    input.classList.remove('border-rose-500');
+    if (thaiInputToIso(input.value)) fire();
+  });
+  input.addEventListener('blur', () => {
+    const v = input.value.trim();
+    if (!v) { input.classList.remove('border-rose-500'); return; }
+    const iso = thaiInputToIso(v);
+    if (iso) {
+      input.value = isoToThaiInput(iso);
+      input.classList.remove('border-rose-500');
+    } else {
+      input.classList.add('border-rose-500');
+    }
+  });
+  btn.addEventListener('click', () => {
+    picker.value = thaiInputToIso(input.value) || todayStr;
+    try { picker.showPicker(); } catch (_) { picker.focus(); picker.click(); }
+  });
+  picker.addEventListener('change', () => {
+    if (picker.value) {
+      input.value = isoToThaiInput(picker.value);
+      input.classList.remove('border-rose-500');
+      fire();
+    }
+  });
 }
 
 function togglePasswordVisibility(inputId, btnId) {
@@ -298,7 +401,7 @@ function suggestTxAmount() {
       document.getElementById('txPeriod').value = appState.currentPeriod || defaultThaiPeriod;
     }
   } else {
-    document.getElementById('txPeriod').value = periodFromDate(document.getElementById('txDate').value);
+    document.getElementById('txPeriod').value = periodFromDate(readDateField('txDate') || todayStr);
   }
   updateTxPreview();
 }
@@ -309,7 +412,7 @@ function updateTxPreview() {
   const loan = appState.loans.find(l => l.id === document.getElementById('txLoanId').value);
   const txType = document.getElementById('txType').value;
   const amount = Number(document.getElementById('txAmount').value) || 0;
-  const date = document.getElementById('txDate').value;
+  const date = readDateField('txDate') || '';
   if (!loan) { box.classList.add('hidden'); return; }
 
   let html = '';
@@ -380,7 +483,7 @@ function renderDueAlerts() {
     const info = document.createElement('div');
     const title = document.createElement('div');
     title.className = 'text-sm font-semibold text-slate-900';
-    title.textContent = `${item.id} - ${item.contractName}`;
+    title.textContent = `${item.id} - ${item.contractName}${item.debtorName ? ' · ' + item.debtorName : ''}`;
 
     const sub = document.createElement('div');
     sub.className = 'flex flex-wrap items-center gap-2 mt-1 text-xs';
@@ -434,7 +537,7 @@ function renderLoanTable() {
 
     const cells = [
       { text: item.id, cls: 'p-3 font-mono text-xs text-slate-600' },
-      { text: item.contractName, cls: 'p-3 font-medium' },
+      { text: item.contractName, cls: 'p-3 font-medium', debtor: item.debtorName },
       { text: fmtNum(item.balance), cls: 'p-3 text-right' },
       { text: fmtNum(item.currentMonthlyInterest), cls: 'p-3 text-right' },
       { text: `วันที่ ${item.dueDay}`, cls: 'p-3 text-center text-xs text-slate-600' }
@@ -443,6 +546,12 @@ function renderLoanTable() {
       const td = document.createElement('td');
       td.className = c.cls;
       td.textContent = c.text;
+      if (c.debtor) {
+        const d = document.createElement('div');
+        d.className = 'text-xs font-normal text-slate-500';
+        d.textContent = `ลูกหนี้: ${c.debtor}`;
+        td.appendChild(d);
+      }
       tr.appendChild(td);
       if (idx === 3) {
         const tdInt = document.createElement('td');
@@ -544,6 +653,12 @@ function renderTransactionTable() {
       const td = document.createElement('td');
       td.className = c.cls;
       td.textContent = c.text;
+      if (c.debtor) {
+        const d = document.createElement('div');
+        d.className = 'text-xs font-normal text-slate-500';
+        d.textContent = `ลูกหนี้: ${c.debtor}`;
+        td.appendChild(d);
+      }
       tr.appendChild(td);
     });
 
@@ -597,6 +712,12 @@ function renderAdminUsersTable() {
       const td = document.createElement('td');
       td.className = c.cls;
       td.textContent = c.text;
+      if (c.debtor) {
+        const d = document.createElement('div');
+        d.className = 'text-xs font-normal text-slate-500';
+        d.textContent = `ลูกหนี้: ${c.debtor}`;
+        td.appendChild(d);
+      }
       tr.appendChild(td);
     });
 
@@ -679,15 +800,21 @@ function renderAdminPanel() {
     const isClosed = item.status === 'CLOSED';
     [
       { text: item.id, cls: 'p-3 font-mono text-xs text-slate-600' },
-      { text: item.contractName, cls: 'p-3 font-medium' },
+      { text: item.contractName, cls: 'p-3 font-medium', debtor: item.debtorName },
       { text: fmtNum(item.principal), cls: 'p-3 text-right' },
       { text: `${(item.monthlyRate * 100).toFixed(2)}%`, cls: 'p-3 text-right' },
       { text: `ทุกวันที่ ${item.dueDay}`, cls: 'p-3 text-center text-xs' },
-      { text: item.startDate || '-', cls: 'p-3 text-center text-xs whitespace-nowrap' }
+      { text: item.startDate ? fmtDateTh(item.startDate) : '-', cls: 'p-3 text-center text-xs whitespace-nowrap' }
     ].forEach(c => {
       const td = document.createElement('td');
       td.className = c.cls;
       td.textContent = c.text;
+      if (c.debtor) {
+        const d = document.createElement('div');
+        d.className = 'text-xs font-normal text-slate-500';
+        d.textContent = `ลูกหนี้: ${c.debtor}`;
+        td.appendChild(d);
+      }
       tr.appendChild(td);
     });
 
@@ -757,12 +884,12 @@ function renderAll(data) {
   loans.forEach(item => {
     const opt = document.createElement('option');
     opt.value = item.id;
-    opt.textContent = `${item.id} - ${item.contractName} (คงเหลือ ${fmtNum(item.balance)} บ.)`;
+    opt.textContent = `${item.id} - ${item.contractName}${item.debtorName ? ' · ' + item.debtorName : ''} (คงเหลือ ${fmtNum(item.balance)} บ.)`;
     select.appendChild(opt);
 
     const fOpt = document.createElement('option');
     fOpt.value = item.id;
-    fOpt.textContent = `${item.id} - ${item.contractName}`;
+    fOpt.textContent = `${item.id} - ${item.contractName}${item.debtorName ? ' · ' + item.debtorName : ''}`;
     filterSelect.appendChild(fOpt);
   });
 
@@ -849,7 +976,7 @@ async function toggleStatus(loanId, nextStatus) {
   }
 }
 
-function openLoanHistory(loanId) {
+function openLoanHistory(loanId, notice) {
   const loan = appState.loans.find(l => l.id === loanId);
   if (!loan) return;
   const schedule = loan.schedule || [];
@@ -903,8 +1030,9 @@ function openLoanHistory(loanId) {
         <td class="p-1.5 text-right">${fmtNum(x.interest)}</td>
         <td class="p-1.5 text-right">${fmtNum(x.received)}</td>
         <td class="p-1.5 text-center">${statusBadge(x.status)}</td>
-        <td class="p-1.5 text-center">${x.status !== 'PAID' && loan.status === 'ACTIVE'
-          ? `<button type="button" data-pay-period="${escapeHtml(x.period)}" class="text-[11px] px-2 py-0.5 rounded border border-blue-200 text-blue-700 hover:bg-blue-50">บันทึกรับ</button>`
+        <td class="p-1.5 text-center whitespace-nowrap">${x.status !== 'PAID'
+          ? `<label class="inline-flex items-center gap-1"><input type="checkbox" class="bulk-chk" data-period="${escapeHtml(x.period)}" />
+              <input type="number" step="0.01" min="0.01" class="bulk-amt w-20 border rounded px-1 py-0.5 text-right" value="${Math.round((x.interest - x.received) * 100) / 100}" /></label>`
           : ''}</td></tr>`).join('')
     : '<tr><td colspan="7" class="p-3 text-center text-slate-400">ยังไม่มีงวดดอกเบี้ย</td></tr>';
 
@@ -925,7 +1053,8 @@ function openLoanHistory(loanId) {
     confirmButtonText: 'ปิด',
     html: `
       <div class="text-left text-xs space-y-4">
-        <div class="text-slate-500">${escapeHtml(loan.id)} · เริ่มสัญญา ${escapeHtml(fmtDateTh(loan.startDate))} · ครบกำหนดทุกวันที่ ${loan.dueDay} · ดอกเบี้ย ${(loan.monthlyRate * 100).toFixed(2)}%/เดือน · ${loan.status === 'CLOSED' ? 'ปิดยอดแล้ว' : 'กำลังดำเนินการ'}</div>
+        ${notice ? `<div class="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded px-3 py-2">${escapeHtml(notice)}</div>` : ''}
+        <div class="text-slate-500">${escapeHtml(loan.id)} ·${loan.debtorName ? ' ลูกหนี้: ' + escapeHtml(loan.debtorName) + ' ·' : ''} เริ่มสัญญา ${escapeHtml(fmtDateTh(loan.startDate))} · ครบกำหนดทุกวันที่ ${loan.dueDay} · ดอกเบี้ย ${(loan.monthlyRate * 100).toFixed(2)}%/เดือน · ${loan.status === 'CLOSED' ? 'ปิดยอดแล้ว' : 'กำลังดำเนินการ'}</div>
         <div class="grid grid-cols-2 md:grid-cols-4 gap-2">
           ${stat('เงินต้นเริ่มต้น', fmtNum(loan.principal))}
           ${stat('คืนเงินต้นแล้ว', fmtNum(loan.repaid), 'text-blue-700')}
@@ -945,10 +1074,29 @@ function openLoanHistory(loanId) {
         </div>
 
         <div>
-          <div class="font-bold text-slate-800 mb-1">ตารางงวดดอกเบี้ย</div>
+          <div class="font-bold text-slate-800 mb-1">ตารางงวดดอกเบี้ย <span class="font-normal text-slate-500">— ติ๊กหลายงวดแล้วบันทึกรับครั้งเดียวได้ (แก้ยอดรายงวดได้)</span></div>
+          <div class="flex flex-wrap items-end gap-2 mb-2 p-2 bg-blue-50 rounded">
+            <div>
+              <label class="block text-[11px] text-slate-600 mb-0.5">วันที่รับเงิน</label>
+              <select id="bulkDateMode" class="border rounded px-2 py-1 bg-white">
+                <option value="due">ตามวันครบกำหนดของแต่ละงวด</option>
+                <option value="same">ใช้วันเดียวกันทุกงวด</option>
+              </select>
+            </div>
+            <div id="bulkDateWrap" class="hidden w-40">
+              <label class="block text-[11px] text-slate-600 mb-0.5">วันที่ (วว/ดด/พ.ศ.)</label>
+              <input id="bulkDate" type="text" class="w-full border rounded px-2 py-1 bg-white" />
+            </div>
+            <div class="grow min-w-[140px]">
+              <label class="block text-[11px] text-slate-600 mb-0.5">หมายเหตุ (ถ้ามี)</label>
+              <input id="bulkNote" type="text" class="w-full border rounded px-2 py-1 bg-white" />
+            </div>
+            <button id="btnBulkSave" type="button" disabled class="bg-blue-600 text-white px-3 py-1.5 rounded hover:bg-blue-700 disabled:opacity-50">บันทึกรับที่เลือก</button>
+          </div>
+          <div id="bulkMsg" class="text-rose-600 mb-1"></div>
           <div class="max-h-60 overflow-y-auto border rounded">
             <table class="w-full"><thead class="bg-slate-50 text-slate-600 sticky top-0"><tr>
-              <th class="${th}">งวด</th><th class="${th}">ครบกำหนด</th><th class="${th} text-right">เงินต้นฐานคิด</th><th class="${th} text-right">ดอกเบี้ย</th><th class="${th} text-right">รับแล้ว</th><th class="${th} text-center">สถานะ</th><th class="${th}"></th>
+              <th class="${th}">งวด</th><th class="${th}">ครบกำหนด</th><th class="${th} text-right">เงินต้นฐานคิด</th><th class="${th} text-right">ดอกเบี้ย</th><th class="${th} text-right">รับแล้ว</th><th class="${th} text-center">สถานะ</th><th class="${th} text-center whitespace-nowrap"><label class="inline-flex items-center gap-1 cursor-pointer"><input type="checkbox" id="bulkAll" /> เลือกที่ยังไม่รับทั้งหมด</label></th>
             </tr></thead><tbody class="divide-y">${instHtml}</tbody></table>
           </div>
         </div>
@@ -963,21 +1111,84 @@ function openLoanHistory(loanId) {
         </div>
       </div>`,
     didOpen: (popup) => {
-      popup.querySelectorAll('[data-pay-period]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const period = btn.getAttribute('data-pay-period');
-          const inst = schedule.find(x => x.period === period);
-          Swal.close();
-          switchTab('dashboard');
-          document.getElementById('txLoanId').value = loan.id;
-          document.getElementById('txType').value = 'INTEREST';
-          if (inst) {
-            document.getElementById('txAmount').value = Math.round((inst.interest - inst.received) * 100) / 100;
-            document.getElementById('txPeriod').value = inst.period;
-          }
-          updateTxPreview();
-          document.getElementById('txForm').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const rows = [...popup.querySelectorAll('.bulk-chk')];
+      const btn = popup.querySelector('#btnBulkSave');
+      const msg = popup.querySelector('#bulkMsg');
+      const modeSel = popup.querySelector('#bulkDateMode');
+      const allChk = popup.querySelector('#bulkAll');
+      attachThaiDate(popup.querySelector('#bulkDate'));
+      writeDateField('bulkDate', todayStr);
+
+      const rowAmount = chk => Number(chk.closest('tr').querySelector('.bulk-amt').value) || 0;
+      const refresh = () => {
+        const sel = rows.filter(c => c.checked);
+        const total = sel.reduce((sum, c) => sum + rowAmount(c), 0);
+        btn.disabled = sel.length === 0;
+        btn.textContent = sel.length
+          ? `บันทึกรับที่เลือก ${sel.length} งวด (รวม ${fmtNum(total)} บาท)`
+          : 'บันทึกรับที่เลือก';
+      };
+
+      rows.forEach(c => {
+        c.addEventListener('change', refresh);
+        c.closest('tr').querySelector('.bulk-amt').addEventListener('input', refresh);
+      });
+      if (allChk) {
+        allChk.disabled = rows.length === 0;
+        allChk.addEventListener('change', () => {
+          rows.forEach(c => { c.checked = allChk.checked; });
+          refresh();
         });
+      }
+      modeSel.addEventListener('change', () => {
+        popup.querySelector('#bulkDateWrap').classList.toggle('hidden', modeSel.value !== 'same');
+      });
+
+      btn.addEventListener('click', async () => {
+        msg.textContent = '';
+        const sel = rows.filter(c => c.checked);
+        if (!sel.length) return;
+        const sameIso = readDateField('bulkDate');
+        if (modeSel.value === 'same' && !sameIso) {
+          msg.textContent = 'กรุณากรอกวันที่ให้ถูกต้อง เช่น 07/12/2568';
+          return;
+        }
+        const note = popup.querySelector('#bulkNote').value.trim();
+        const items = [];
+        for (const c of sel) {
+          const inst = schedule.find(x => x.period === c.dataset.period);
+          const amount = rowAmount(c);
+          if (!inst || amount <= 0) {
+            msg.textContent = `ยอดเงินของงวด ${fmtPeriodTh(c.dataset.period)} ไม่ถูกต้อง`;
+            return;
+          }
+          items.push({
+            loanId: loan.id,
+            amount,
+            periodMonth: inst.period,
+            txDate: modeSel.value === 'due' ? inst.dueDate : sameIso,
+            note
+          });
+        }
+
+        btn.disabled = true;
+        btn.textContent = 'กำลังบันทึก...';
+        let saved = 0;
+        try {
+          for (let i = 0; i < items.length; i += 100) {
+            const chunk = items.slice(i, i + 100);
+            await callAPI('addTransactionsBatch', { items: chunk });
+            saved += chunk.length;
+          }
+        } catch (err) {
+          msg.textContent = `${saved ? `บันทึกสำเร็จแล้ว ${saved} งวด แต่` : ''}เกิดข้อผิดพลาด: ${err.message}`;
+          btn.disabled = false;
+          refresh();
+          if (saved) loadDashboard();
+          return;
+        }
+        await loadDashboard();
+        openLoanHistory(loan.id, `บันทึกรับดอกเบี้ย ${saved} งวดเรียบร้อยแล้ว`);
       });
     }
   });
@@ -1003,7 +1214,7 @@ async function openEditTxModal(tx) {
           </div>
           <div>
             <label class="block text-xs font-medium mb-1">วันที่</label>
-            <input id="swalTxDate" type="date" value="${escapeHtml(tx.txDate)}" class="w-full border rounded-lg px-3 py-2" />
+            <input id="swalTxDate" type="text" value="${escapeHtml(isoToThaiInput(tx.txDate))}" class="w-full border rounded-lg px-3 py-2" />
           </div>
         </div>
         <div>
@@ -1018,15 +1229,16 @@ async function openEditTxModal(tx) {
     showCancelButton: true,
     confirmButtonText: 'บันทึกการแก้ไข',
     cancelButtonText: 'ยกเลิก',
+    didOpen: () => attachThaiDate(document.getElementById('swalTxDate')),
     preConfirm: () => {
       const amount = Number(document.getElementById('swalTxAmount').value);
-      const txDate = document.getElementById('swalTxDate').value;
+      const txDate = readDateField('swalTxDate');
       if (!Number.isFinite(amount) || amount <= 0) {
         Swal.showValidationMessage('กรุณาระบุยอดเงินมากกว่า 0');
         return false;
       }
       if (!txDate) {
-        Swal.showValidationMessage('กรุณาระบุวันที่');
+        Swal.showValidationMessage('กรุณาระบุวันที่ให้ถูกต้อง เช่น 07/12/2568');
         return false;
       }
       return {
@@ -1219,6 +1431,10 @@ async function openEditLoanModal(loan) {
           <label class="block text-xs font-medium mb-1">ชื่อ/รายละเอียดสัญญา</label>
           <input id="swalContractName" class="w-full border rounded-lg px-3 py-2" value="${escapeHtml(loan.contractName)}" />
         </div>
+        <div>
+          <label class="block text-xs font-medium mb-1">ชื่อลูกหนี้ (หลายคนคั่นด้วย ,)</label>
+          <input id="swalDebtor" class="w-full border rounded-lg px-3 py-2" value="${escapeHtml(loan.debtorName || '')}" />
+        </div>
         <div class="grid grid-cols-2 gap-2">
           <div>
             <label class="block text-xs font-medium mb-1">เงินต้นเริ่มต้น (บาท)</label>
@@ -1236,7 +1452,7 @@ async function openEditLoanModal(loan) {
           </div>
           <div>
             <label class="block text-xs font-medium mb-1">วันเริ่มสัญญา</label>
-            <input id="swalStartDate" type="text" class="w-full border rounded-lg px-3 py-2" value="${escapeHtml(loan.startDate)}" />
+            <input id="swalStartDate" type="text" class="w-full border rounded-lg px-3 py-2" value="${escapeHtml(isoToThaiInput(loan.startDate))}" />
           </div>
         </div>
         <div>
@@ -1252,15 +1468,24 @@ async function openEditLoanModal(loan) {
     showCancelButton: true,
     confirmButtonText: 'บันทึกการแก้ไข',
     cancelButtonText: 'ยกเลิก',
-    preConfirm: () => ({
+    didOpen: () => attachThaiDate(document.getElementById('swalStartDate')),
+    preConfirm: () => {
+      const startDate = readDateField('swalStartDate');
+      if (!startDate) {
+        Swal.showValidationMessage('กรุณากรอกวันเริ่มสัญญาให้ถูกต้อง เช่น 07/09/2567');
+        return false;
+      }
+      return {
       loanId: loan.id,
+      debtorName: document.getElementById('swalDebtor').value.trim(),
       contractName: document.getElementById('swalContractName').value.trim(),
       principal: Number(document.getElementById('swalPrincipal').value),
       monthlyRate: Number(document.getElementById('swalRatePct').value) / 100,
       dueDay: Number(document.getElementById('swalDueDay').value),
-      startDate: document.getElementById('swalStartDate').value.trim(),
+      startDate,
       status: document.getElementById('swalStatus').value
-    })
+      };
+    }
   });
 
   if (!formValues) return;
@@ -1469,7 +1694,7 @@ document.getElementById('txLoanId').addEventListener('change', suggestTxAmount);
 document.getElementById('txType').addEventListener('change', suggestTxAmount);
 document.getElementById('txDate').addEventListener('change', () => {
   if (document.getElementById('txType').value === 'REPAYMENT') {
-    document.getElementById('txPeriod').value = periodFromDate(document.getElementById('txDate').value);
+    document.getElementById('txPeriod').value = periodFromDate(readDateField('txDate') || todayStr);
   }
   updateTxPreview();
 });
@@ -1494,8 +1719,8 @@ document.getElementById('btnSeedDemo').addEventListener('click', () => initDatab
 document.getElementById('btnExportLoans').addEventListener('click', () => {
   downloadCsv(
     `loans_${getActiveEnv()}_${todayStr}.csv`,
-    ['ID', 'ContractName', 'Principal', 'MonthlyRate', 'DueDay', 'StartDate', 'Repaid', 'Balance', 'MonthlyInterest', 'InterestAccrued', 'InterestReceived', 'InterestOutstanding', 'InstallmentCount', 'Status'],
-    appState.loans.map(l => [l.id, l.contractName, l.principal, l.monthlyRate, l.dueDay, l.startDate, l.repaid, l.balance, l.currentMonthlyInterest, l.interestAccrued, l.interestReceived, l.interestOutstanding, l.installmentCount, l.status])
+    ['ID', 'ContractName', 'DebtorName', 'Principal', 'MonthlyRate', 'DueDay', 'StartDate', 'Repaid', 'Balance', 'MonthlyInterest', 'InterestAccrued', 'InterestReceived', 'InterestOutstanding', 'InstallmentCount', 'Status'],
+    appState.loans.map(l => [l.id, l.contractName, l.debtorName, l.principal, l.monthlyRate, l.dueDay, l.startDate, l.repaid, l.balance, l.currentMonthlyInterest, l.interestAccrued, l.interestReceived, l.interestOutstanding, l.installmentCount, l.status])
   );
 });
 
@@ -1513,11 +1738,13 @@ document.getElementById('txForm').addEventListener('submit', async (e) => {
   btn.disabled = true;
   btn.textContent = 'กำลังบันทึก...';
   try {
+    const txDateIso = readDateField('txDate');
+    if (!txDateIso) throw new Error('กรุณากรอกวันที่รับเงินให้ถูกต้อง เช่น 07/12/2568');
     const payload = {
       loanId: document.getElementById('txLoanId').value,
       txType: document.getElementById('txType').value,
       amount: Number(document.getElementById('txAmount').value),
-      txDate: document.getElementById('txDate').value,
+      txDate: txDateIso,
       periodMonth: document.getElementById('txPeriod').value.trim(),
       note: document.getElementById('txNote').value.trim(),
       refCode: document.getElementById('txNote').value.trim()
@@ -1547,19 +1774,22 @@ document.getElementById('loanForm').addEventListener('submit', async (e) => {
   btn.disabled = true;
   btn.textContent = 'กำลังสร้างสัญญา...';
   try {
+    const loanStartIso = readDateField('loanStartDate');
+    if (!loanStartIso) throw new Error('กรุณากรอกวันที่เริ่มสัญญาให้ถูกต้อง เช่น 07/09/2567');
     const payload = {
       contractName: document.getElementById('loanName').value.trim(),
+      debtorName: document.getElementById('loanDebtor').value.trim(),
       principal: Number(document.getElementById('loanPrincipal').value),
       monthlyRate: Number(document.getElementById('loanRatePct').value) / 100,
       dueDay: Number(document.getElementById('loanDueDay').value),
-      startDate: document.getElementById('loanStartDate').value
+      startDate: loanStartIso
     };
     const res = await callAPI('addLoan', payload);
     await Swal.fire({ icon: 'success', title: 'สร้างสัญญาสำเร็จ', text: res.message });
     e.target.reset();
     document.getElementById('loanRatePct').value = 3;
     document.getElementById('loanDueDay').value = 25;
-    document.getElementById('loanStartDate').value = todayStr;
+    writeDateField('loanStartDate', todayStr);
     await loadDashboard();
   } catch (err) {
     Swal.fire({ icon: 'error', title: 'สร้างสัญญาไม่สำเร็จ', text: escapeHtml(err.message) });

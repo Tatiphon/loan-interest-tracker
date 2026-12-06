@@ -166,8 +166,8 @@
                      class="w-full border rounded-lg px-3 py-2 text-sm" />
             </div>
             <div>
-              <label class="block text-xs font-medium mb-1">วันที่รับเงิน</label>
-              <input id="txDate" type="date" required class="w-full border rounded-lg px-3 py-2 text-sm" />
+              <label class="block text-xs font-medium mb-1">วันที่รับเงิน (วว/ดด/พ.ศ. พิมพ์เองได้)</label>
+              <input id="txDate" type="text" required class="w-full border rounded-lg px-3 py-2 text-sm" />
             </div>
             <div>
               <label class="block text-xs font-medium mb-1">งวดเดือน/ปี (เช่น 2569-12)</label>
@@ -198,6 +198,10 @@
               <input id="loanName" type="text" required placeholder="เช่น รายการที่ 7 (สัญญาเงินกู้ 100,000 บ.)"
                      class="w-full border rounded-lg px-3 py-2 text-sm" />
             </div>
+            <div class="sm:col-span-2">
+              <label class="block text-xs font-medium mb-1">ชื่อลูกหนี้ (หลายคนคั่นด้วย ,)</label>
+              <input id="loanDebtor" type="text" placeholder="เช่น พี่ปู" class="w-full border rounded-lg px-3 py-2 text-sm" />
+            </div>
             <div>
               <label class="block text-xs font-medium mb-1">เงินต้นเริ่มต้น (บาท)</label>
               <input id="loanPrincipal" type="number" min="1" required placeholder="100000"
@@ -214,8 +218,8 @@
                      class="w-full border rounded-lg px-3 py-2 text-sm" />
             </div>
             <div>
-              <label class="block text-xs font-medium mb-1">วันที่เริ่มสัญญา</label>
-              <input id="loanStartDate" type="date" required class="w-full border rounded-lg px-3 py-2 text-sm" />
+              <label class="block text-xs font-medium mb-1">วันที่เริ่มสัญญา (วว/ดด/พ.ศ.)</label>
+              <input id="loanStartDate" type="text" required class="w-full border rounded-lg px-3 py-2 text-sm" />
             </div>
           </div>
           <button id="btnLoanSubmit" type="submit"

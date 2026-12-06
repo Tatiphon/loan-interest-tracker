@@ -113,24 +113,30 @@
     <!-- ==================== TAB 1: DASHBOARD (USER & ADMIN) ==================== -->
     <div id="panelDashboard" class="space-y-6">
 
+      <!-- สถานะการโหลดข้อมูล -->
+      <div id="dashboardLoadingBanner" class="hidden bg-blue-50 border border-blue-200 text-blue-800 rounded-xl px-4 py-2.5 text-sm flex items-center gap-2.5">
+        <span class="inline-block w-4 h-4 border-2 border-blue-600 border-t-transparent rounded-full animate-spin"></span>
+        <span>กำลังโหลดข้อมูลล่าสุดจาก Google Sheets...</span>
+      </div>
+
       <!-- การ์ดสรุป KPI -->
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div class="bg-white rounded-xl shadow p-4">
           <div class="text-xs text-slate-500">เงินต้นคงเหลือรวม</div>
-          <div id="kpiBalance" class="text-2xl font-bold text-blue-700 mt-1">0 บาท</div>
+          <div id="kpiBalance" class="text-2xl font-bold text-blue-700 mt-1">-</div>
         </div>
         <div class="bg-white rounded-xl shadow p-4">
           <div class="text-xs text-slate-500">ดอกเบี้ยรับต่อเดือนปัจจุบัน</div>
-          <div id="kpiMonthlyInt" class="text-2xl font-bold text-emerald-700 mt-1">0 บาท</div>
+          <div id="kpiMonthlyInt" class="text-2xl font-bold text-emerald-700 mt-1">-</div>
         </div>
         <div class="bg-white rounded-xl shadow p-4">
           <div class="text-xs text-slate-500">ดอกเบี้ยรับสะสม (ตามสัญญา)</div>
-          <div id="kpiReceivedInt" class="text-2xl font-bold text-indigo-700 mt-1">0 บาท</div>
+          <div id="kpiReceivedInt" class="text-2xl font-bold text-indigo-700 mt-1">-</div>
           <div id="kpiReceivedSub" class="text-[11px] text-slate-500 mt-0.5">-</div>
         </div>
         <div class="bg-white rounded-xl shadow p-4">
           <div class="text-xs text-slate-500">สัญญาที่กำลังดำเนินการ</div>
-          <div id="kpiActiveCount" class="text-2xl font-bold text-amber-700 mt-1">0 สัญญา</div>
+          <div id="kpiActiveCount" class="text-2xl font-bold text-amber-700 mt-1">-</div>
         </div>
       </div>
 
@@ -281,6 +287,12 @@
             </select>
             <input id="filterTxSearch" type="text" placeholder="ค้นหางวด / หมายเหตุ..."
                    class="border rounded-lg px-2.5 py-1.5 w-44" />
+            <select id="txPageSize" class="border rounded-lg px-2.5 py-1.5 bg-slate-50" title="จำนวนรายการต่อหน้า">
+              <option value="10" selected>แสดง 10 รายการ</option>
+              <option value="20">แสดง 20 รายการ</option>
+              <option value="50">แสดง 50 รายการ</option>
+              <option value="100">แสดง 100 รายการ</option>
+            </select>
             <button id="btnClearTxFilter" type="button" class="border rounded-lg px-2.5 py-1.5 bg-white hover:bg-slate-100">ล้างตัวกรอง</button>
           </div>
         </div>
@@ -300,6 +312,7 @@
             <tbody id="txTableBody" class="divide-y"></tbody>
           </table>
         </div>
+        <div id="txPagination" class="p-3 border-t bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs"></div>
       </div>
     </div>
 

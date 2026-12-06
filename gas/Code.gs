@@ -723,8 +723,9 @@ function buildSchedule_(loan, loanTxs, status) {
 
   if (status === 'CLOSED') {
     const keys = loanTxs.filter(t => t.dateParts).map(t => dateKey_(t.dateParts));
-    if (!keys.length) return [];
-    limitKey = Math.min(limitKey, Math.max.apply(null, keys));
+    if (keys.length) {
+      limitKey = Math.min(limitKey, Math.max.apply(null, keys));
+    }
   }
 
   const interestTxs = loanTxs.filter(t => t.txType === 'INTEREST');

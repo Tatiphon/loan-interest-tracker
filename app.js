@@ -9,7 +9,9 @@ let appState = {
   loans: [],
   transactions: [],
   transactionsCount: 0,
-  users: []
+  users: [],
+  loadedOnce: false,
+  txPage: 1
 };
 
 const now = new Date();
@@ -538,7 +540,7 @@ function renderLoanTable() {
     const cells = [
       { text: item.id, cls: 'p-3 font-mono text-xs text-slate-600' },
       { text: item.contractName, cls: 'p-3 font-medium', debtor: item.debtorName },
-      { text: fmtNum(item.balance), cls: 'p-3 text-right' },
+      { text: fmtNum(item.balance), cls: 'p-3 text-right', sub: isClosed && item.balance > 0 ? 'ยังไม่ลงวันคืนเงินต้น' : '' },
       { text: fmtNum(item.currentMonthlyInterest), cls: 'p-3 text-right', sub: isClosed ? `เดิม ${fmtNum(item.principal * item.monthlyRate)}/ด.` : '' },
       { text: `วันที่ ${item.dueDay}`, cls: 'p-3 text-center text-xs text-slate-600' }
     ];
@@ -640,13 +642,24 @@ function renderTransactionTable() {
       return kb - ka;
     });
 
+  const pageSize = Math.min(100, Math.max(10, Number(document.getElementById('txPageSize')?.value) || 10));
+  const totalPages = Math.max(1, Math.ceil(txs.length / pageSize));
+  if (appState.txPage > totalPages) appState.txPage = totalPages;
+  if (appState.txPage < 1) appState.txPage = 1;
+  const startIdx = (appState.txPage - 1) * pageSize;
+  const pageTxs = txs.slice(startIdx, startIdx + pageSize);
+
   const countBadge = document.getElementById('txCountBadge');
   if (countBadge) {
-    countBadge.textContent = `แสดง ${txs.length} จาก ${appState.transactions.length} รายการ`;
+    countBadge.textContent = txs.length
+      ? `แสดง ${startIdx + 1}-${startIdx + pageTxs.length} จาก ${txs.length} รายการ`
+      : `0 รายการ`;
   }
 
   const txBody = document.getElementById('txTableBody');
   txBody.innerHTML = '';
+
+  const pagEl = document.getElementById('txPagination');
 
   if (txs.length === 0) {
     const tr = document.createElement('tr');
@@ -656,10 +669,11 @@ function renderTransactionTable() {
     td.textContent = 'ไม่พบประวัติรายการตามเงื่อนไขที่เลือก';
     tr.appendChild(td);
     txBody.appendChild(tr);
+    if (pagEl) pagEl.innerHTML = '';
     return;
   }
 
-  txs.forEach(t => {
+  pageTxs.forEach(t => {
     const tr = document.createElement('tr');
     const typeLabel = t.txType === 'REPAYMENT' ? 'คืนเงินต้น' : 'รับดอกเบี้ย';
     const loan = loanMap.get(t.loanId);
@@ -709,6 +723,40 @@ function renderTransactionTable() {
 
     txBody.appendChild(tr);
   });
+
+  if (pagEl) {
+    pagEl.innerHTML = '';
+    const info = document.createElement('div');
+    info.className = 'text-slate-600';
+    info.textContent = `หน้า ${appState.txPage} / ${totalPages} (ทั้งหมด ${txs.length} รายการ)`;
+
+    const btns = document.createElement('div');
+    btns.className = 'flex flex-wrap items-center gap-1';
+    const mkBtn = (label, page, disabled, active) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.disabled = disabled;
+      b.className = active
+        ? 'px-2.5 py-1 rounded bg-blue-600 text-white font-medium'
+        : 'px-2.5 py-1 rounded border bg-white hover:bg-slate-100 disabled:opacity-40';
+      b.addEventListener('click', () => {
+        appState.txPage = page;
+        renderTransactionTable();
+      });
+      return b;
+    };
+    btns.appendChild(mkBtn('‹ ก่อนหน้า', appState.txPage - 1, appState.txPage <= 1, false));
+    const maxButtons = 7;
+    let from = Math.max(1, appState.txPage - 3);
+    let to = Math.min(totalPages, from + maxButtons - 1);
+    from = Math.max(1, to - maxButtons + 1);
+    for (let p = from; p <= to; p++) {
+      btns.appendChild(mkBtn(String(p), p, false, p === appState.txPage));
+    }
+    btns.appendChild(mkBtn('ถัดไป ›', appState.txPage + 1, appState.txPage >= totalPages, false));
+    pagEl.append(info, btns);
+  }
 }
 
 function renderAdminUsersTable() {
@@ -891,6 +939,7 @@ function renderAdminPanel() {
 }
 
 function renderAll(data) {
+  appState.loadedOnce = true;
   appState.currentPeriod = data.currentPeriod || defaultThaiPeriod;
   appState.serverTime = data.serverTime || '-';
   appState.spreadsheetName = data.spreadsheetName || '-';
@@ -943,16 +992,39 @@ function renderAll(data) {
   suggestTxAmount();
 }
 
+function setDashboardLoading(loading) {
+  const banner = document.getElementById('dashboardLoadingBanner');
+  if (banner) banner.classList.toggle('hidden', !loading);
+  if (loading && !appState.loadedOnce) {
+    ['kpiBalance', 'kpiMonthlyInt', 'kpiReceivedInt', 'kpiActiveCount'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = 'กำลังโหลด...';
+    });
+    const sub = document.getElementById('kpiReceivedSub');
+    if (sub) sub.textContent = 'กำลังดึงข้อมูลจาก Google Sheets...';
+    const loanBody = document.getElementById('loanTableBody');
+    if (loanBody) {
+      loanBody.innerHTML = '<tr><td colspan="8" class="p-6 text-center text-slate-500">กำลังโหลดข้อมูลสัญญา...</td></tr>';
+    }
+    const txBody = document.getElementById('txTableBody');
+    if (txBody) {
+      txBody.innerHTML = '<tr><td colspan="7" class="p-6 text-center text-slate-500">กำลังโหลดประวัติรายการ...</td></tr>';
+    }
+  }
+}
+
 async function loadDashboard() {
   const btn = document.getElementById('btnRefresh');
   btn.disabled = true;
   btn.textContent = 'กำลังโหลด...';
+  setDashboardLoading(true);
   try {
     const res = await callAPI('getDashboard', {}, { method: 'GET' });
     renderAll(res.data);
   } catch (err) {
     Swal.fire({ icon: 'warning', title: 'แจ้งเตือน', text: escapeHtml(err.message) });
   } finally {
+    setDashboardLoading(false);
     btn.disabled = false;
     btn.textContent = 'รีเฟรชข้อมูล';
   }
@@ -1783,6 +1855,9 @@ document.getElementById('txAmount').addEventListener('input', updateTxPreview);
 document.getElementById('txPeriod').addEventListener('input', updateTxPreview);
 
 document.getElementById('btnClearTxFilter').addEventListener('click', () => {
+  appState.txPage = 1;
+  const sync = document.getElementById('syncFilterLoan');
+  if (sync) sync.checked = false;
   document.getElementById('filterTxLoan').value = 'ALL';
   document.getElementById('filterTxType').value = 'ALL';
   document.getElementById('filterTxSearch').value = '';
@@ -1790,13 +1865,15 @@ document.getElementById('btnClearTxFilter').addEventListener('click', () => {
 });
 
 document.getElementById('filterLoanStatus').addEventListener('change', renderLoanTable);
-document.getElementById('filterTxLoan').addEventListener('change', renderTransactionTable);
+document.getElementById('filterTxLoan').addEventListener('change', () => { appState.txPage = 1; renderTransactionTable(); });
 document.getElementById('syncFilterLoan').addEventListener('change', (e) => {
+  appState.txPage = 1;
   document.getElementById('filterTxLoan').value = e.target.checked ? document.getElementById('txLoanId').value : 'ALL';
   renderTransactionTable();
 });
-document.getElementById('filterTxType').addEventListener('change', renderTransactionTable);
-document.getElementById('filterTxSearch').addEventListener('input', renderTransactionTable);
+document.getElementById('filterTxType').addEventListener('change', () => { appState.txPage = 1; renderTransactionTable(); });
+document.getElementById('filterTxSearch').addEventListener('input', () => { appState.txPage = 1; renderTransactionTable(); });
+document.getElementById('txPageSize').addEventListener('change', () => { appState.txPage = 1; renderTransactionTable(); });
 
 document.getElementById('btnInitSchema').addEventListener('click', () => initDatabase(false));
 document.getElementById('btnSeedDemo').addEventListener('click', () => initDatabase(true));

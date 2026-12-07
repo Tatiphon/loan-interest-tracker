@@ -6,8 +6,22 @@
   <title>ระบบจัดการสัญญาเงินกู้และดอกเบี้ยรับ</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+  <style>
+    html, body {
+      overflow-x: hidden;
+      max-width: 100%;
+    }
+    .overflow-x-auto {
+      -webkit-overflow-scrolling: touch;
+    }
+    @media (max-width: 640px) {
+      input, select, textarea {
+        font-size: 16px !important;
+      }
+    }
+  </style>
 </head>
-<body class="bg-slate-100 text-slate-800 min-h-screen p-3 sm:p-5 lg:p-6">
+<body class="bg-slate-100 text-slate-800 min-h-screen p-3 sm:p-5 lg:p-6 overflow-x-hidden">
 
   <!-- ==================== LOGIN SCREEN ==================== -->
   <div id="loginSection" class="max-w-md mx-auto mt-8 bg-white rounded-2xl shadow-lg p-6 md:p-8 space-y-5">
@@ -70,73 +84,75 @@
   <div id="appSection" class="hidden w-full mx-auto space-y-5 sm:space-y-6">
 
     <!-- ส่วนหัว: แสดงข้อมูลผู้ใช้ สิทธิ์ สภาพแวดล้อม และปุ่ม Logout -->
-    <div class="bg-white rounded-xl shadow p-5 flex flex-wrap items-center justify-between gap-4">
-      <div>
-        <div class="flex items-center gap-2">
-          <h1 class="text-xl font-bold text-slate-900">ระบบจัดการสัญญาเงินกู้และดอกเบี้ยรับ</h1>
-          <span id="headerEnvBadge" class="px-2 py-0.5 rounded text-xs font-bold bg-amber-100 text-amber-800">UAT</span>
+    <div class="bg-white rounded-xl shadow p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4">
+      <div class="min-w-0">
+        <div class="flex flex-wrap items-center gap-2">
+          <h1 class="text-lg sm:text-xl font-bold text-slate-900">ระบบจัดการสัญญาเงินกู้และดอกเบี้ยรับ</h1>
+          <span id="headerEnvBadge" class="px-2 py-0.5 rounded text-xs font-bold bg-amber-100 text-amber-800 shrink-0">UAT</span>
         </div>
-        <p id="headerSubtitle" class="text-sm text-slate-500">ภาพรวมพอร์ตสัญญาเงินกู้และดอกเบี้ยรับ</p>
+        <p id="headerSubtitle" class="text-xs sm:text-sm text-slate-500 mt-0.5">ภาพรวมพอร์ตสัญญาเงินกู้และดอกเบี้ยรับ</p>
       </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <div class="text-right mr-1">
+      <div class="flex flex-col sm:flex-row sm:items-center gap-2.5 w-full md:w-auto border-t md:border-t-0 pt-3 md:pt-0">
+        <div class="text-left sm:text-right sm:mr-1 flex items-center justify-between sm:block">
           <div id="headerUserName" class="text-sm font-semibold text-slate-800">-</div>
           <div id="headerUserRole" class="text-xs font-medium text-slate-500">-</div>
         </div>
-        <button id="btnChangeMyPass" type="button"
-                class="border border-slate-300 text-slate-700 px-3 py-1.5 rounded-lg text-xs font-medium hover:bg-slate-50">
-          เปลี่ยนรหัสผ่าน
-        </button>
-        <button id="btnRefresh" type="button"
-                class="bg-slate-800 text-white px-3.5 py-1.5 rounded-lg text-xs font-medium hover:bg-slate-700 disabled:opacity-50">
-          รีเฟรชข้อมูล
-        </button>
-        <button id="btnLogout" type="button"
-                class="bg-rose-50 text-rose-700 border border-rose-200 px-3 py-1.5 rounded-lg text-xs font-medium hover:bg-rose-100">
-          ออกจากระบบ
-        </button>
+        <div class="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-2">
+          <button id="btnChangeMyPass" type="button"
+                  class="border border-slate-300 text-slate-700 px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-lg text-xs font-medium hover:bg-slate-50 whitespace-nowrap text-center">
+            เปลี่ยนรหัสผ่าน
+          </button>
+          <button id="btnRefresh" type="button"
+                  class="bg-slate-800 text-white px-2.5 sm:px-3.5 py-2 sm:py-1.5 rounded-lg text-xs font-medium hover:bg-slate-700 disabled:opacity-50 whitespace-nowrap text-center">
+            รีเฟรชข้อมูล
+          </button>
+          <button id="btnLogout" type="button"
+                  class="bg-rose-50 text-rose-700 border border-rose-200 px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-lg text-xs font-medium hover:bg-rose-100 whitespace-nowrap text-center">
+            ออกจากระบบ
+          </button>
+        </div>
       </div>
     </div>
 
     <!-- แถบเมนูสลับหน้า (User เห็นเฉพาะ Dashboard / Admin เห็นทั้ง Dashboard และ Admin) -->
-    <div class="flex gap-2 border-b border-slate-200">
+    <div class="flex gap-2 border-b border-slate-200 overflow-x-auto whitespace-nowrap">
       <button id="tabBtnDashboard" type="button"
-              class="px-4 py-2 text-sm font-semibold rounded-t-lg bg-white text-blue-700 border border-b-0 border-slate-200">
+              class="px-4 py-2 text-sm font-semibold rounded-t-lg bg-white text-blue-700 border border-b-0 border-slate-200 shrink-0">
         ภาพรวม & บันทึกรายการ
       </button>
       <button id="tabBtnAdmin" type="button"
-              class="hidden px-4 py-2 text-sm font-semibold rounded-t-lg text-slate-600 hover:text-slate-900 hover:bg-slate-200/60">
+              class="hidden px-4 py-2 text-sm font-semibold rounded-t-lg text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 shrink-0">
         จัดการหลังบ้าน (Admin)
       </button>
     </div>
 
     <!-- ==================== TAB 1: DASHBOARD (USER & ADMIN) ==================== -->
-    <div id="panelDashboard" class="space-y-6">
+    <div id="panelDashboard" class="space-y-5 sm:space-y-6">
 
       <!-- สถานะการโหลดข้อมูล -->
       <div id="dashboardLoadingBanner" class="hidden bg-blue-50 border border-blue-200 text-blue-800 rounded-xl px-4 py-2.5 text-sm flex items-center gap-2.5">
-        <span class="inline-block w-4 h-4 border-2 border-blue-600 border-t-transparent rounded-full animate-spin"></span>
+        <span class="inline-block w-4 h-4 border-2 border-blue-600 border-t-transparent rounded-full animate-spin shrink-0"></span>
         <span>กำลังโหลดข้อมูลล่าสุดจาก Google Sheets...</span>
       </div>
 
       <!-- การ์ดสรุป KPI -->
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div class="bg-white rounded-xl shadow p-4">
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div class="bg-white rounded-xl shadow p-3.5 sm:p-4 min-w-0">
           <div class="text-xs text-slate-500">เงินต้นคงเหลือรวม</div>
-          <div id="kpiBalance" class="text-2xl font-bold text-blue-700 mt-1">-</div>
+          <div id="kpiBalance" class="text-lg sm:text-2xl font-bold text-blue-700 mt-1 break-words">-</div>
         </div>
-        <div class="bg-white rounded-xl shadow p-4">
+        <div class="bg-white rounded-xl shadow p-3.5 sm:p-4 min-w-0">
           <div class="text-xs text-slate-500">ดอกเบี้ยรับต่อเดือนปัจจุบัน</div>
-          <div id="kpiMonthlyInt" class="text-2xl font-bold text-emerald-700 mt-1">-</div>
+          <div id="kpiMonthlyInt" class="text-lg sm:text-2xl font-bold text-emerald-700 mt-1 break-words">-</div>
         </div>
-        <div class="bg-white rounded-xl shadow p-4">
+        <div class="bg-white rounded-xl shadow p-3.5 sm:p-4 min-w-0">
           <div class="text-xs text-slate-500">ดอกเบี้ยรับสะสม (ตามสัญญา)</div>
-          <div id="kpiReceivedInt" class="text-2xl font-bold text-indigo-700 mt-1">-</div>
+          <div id="kpiReceivedInt" class="text-lg sm:text-2xl font-bold text-indigo-700 mt-1 break-words">-</div>
           <div id="kpiReceivedSub" class="text-[11px] text-slate-500 mt-0.5">-</div>
         </div>
-        <div class="bg-white rounded-xl shadow p-4">
+        <div class="bg-white rounded-xl shadow p-3.5 sm:p-4 min-w-0">
           <div class="text-xs text-slate-500">สัญญาที่กำลังดำเนินการ</div>
-          <div id="kpiActiveCount" class="text-2xl font-bold text-amber-700 mt-1">-</div>
+          <div id="kpiActiveCount" class="text-lg sm:text-2xl font-bold text-amber-700 mt-1 break-words">-</div>
         </div>
       </div>
 
@@ -150,36 +166,36 @@
       </div>
 
       <!-- ฟอร์มบันทึกรับเงิน และเพิ่มสัญญาใหม่ (User+Admin) -->
-      <div id="formsGrid" class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div id="formsGrid" class="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
         <!-- ฟอร์ม 1: บันทึกรับเงิน -->
-        <form id="txForm" class="bg-white rounded-xl shadow p-5 space-y-4">
+        <form id="txForm" class="bg-white rounded-xl shadow p-4 sm:p-5 space-y-4 min-w-0">
           <h2 class="text-base font-bold text-slate-900">บันทึกรับดอกเบี้ย / คืนเงินต้น</h2>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div class="sm:col-span-2">
+            <div class="sm:col-span-2 min-w-0">
               <label class="block text-xs font-medium mb-1">เลือกสัญญา</label>
-              <select id="txLoanId" required class="w-full border rounded-lg px-3 py-2 text-sm"></select>
+              <select id="txLoanId" required class="w-full max-w-full min-w-0 border rounded-lg px-3 py-2 text-sm bg-white"></select>
             </div>
-            <div>
+            <div class="min-w-0">
               <label class="block text-xs font-medium mb-1">ประเภทรายการ</label>
-              <select id="txType" class="w-full border rounded-lg px-3 py-2 text-sm">
+              <select id="txType" class="w-full border rounded-lg px-3 py-2 text-sm bg-white">
                 <option value="INTEREST">รับดอกเบี้ยรายเดือน</option>
                 <option value="REPAYMENT">รับคืนเงินต้น</option>
               </select>
             </div>
-            <div>
+            <div class="min-w-0">
               <label class="block text-xs font-medium mb-1">ยอดเงิน (บาท)</label>
               <input id="txAmount" type="number" step="0.01" min="1" required placeholder="เช่น 3000"
                      class="w-full border rounded-lg px-3 py-2 text-sm" />
             </div>
-            <div>
+            <div class="min-w-0">
               <label class="block text-xs font-medium mb-1">วันที่รับเงิน (วว/ดด/พ.ศ. พิมพ์เองได้)</label>
               <input id="txDate" type="text" required class="w-full border rounded-lg px-3 py-2 text-sm" />
             </div>
-            <div>
+            <div class="min-w-0">
               <label class="block text-xs font-medium mb-1">งวดเดือน/ปี (เช่น 2569-12)</label>
               <input id="txPeriod" type="text" placeholder="2569-12" class="w-full border rounded-lg px-3 py-2 text-sm" />
             </div>
-            <div class="sm:col-span-2">
+            <div class="sm:col-span-2 min-w-0">
               <label class="block text-xs font-medium mb-1">หมายเหตุ (ถ้ามี)</label>
               <input id="txNote" type="text" placeholder="เช่น โอนเข้าบัญชี กสิกรไทย"
                      class="w-full border rounded-lg px-3 py-2 text-sm" />
@@ -187,60 +203,60 @@
           </div>
           <div id="txPreview" class="hidden text-xs rounded-lg border px-3 py-2"></div>
           <button id="btnTxSubmit" type="submit"
-                  class="w-full bg-blue-600 text-white py-2 rounded-lg text-sm font-medium hover:bg-blue-700 disabled:opacity-50">
+                  class="w-full bg-blue-600 text-white py-2.5 sm:py-2 rounded-lg text-sm font-medium hover:bg-blue-700 disabled:opacity-50">
             บันทึกรายการรับเงิน
           </button>
         </form>
 
         <!-- ฟอร์ม 2: เพิ่มสัญญาใหม่ (User สร้างของตัวเอง / Admin สร้างให้ใครก็ได้) -->
-        <form id="loanForm" class="bg-white rounded-xl shadow p-5 space-y-4">
-          <div class="flex items-center justify-between">
+        <form id="loanForm" class="bg-white rounded-xl shadow p-4 sm:p-5 space-y-4 min-w-0">
+          <div class="flex items-center justify-between gap-2">
             <h2 class="text-base font-bold text-slate-900">เพิ่มสัญญาเงินกู้ใหม่</h2>
-            <span id="loanFormRoleBadge" class="text-[11px] px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-semibold">Admin</span>
+            <span id="loanFormRoleBadge" class="text-[11px] px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-semibold shrink-0">Admin</span>
           </div>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div class="sm:col-span-2">
+            <div class="sm:col-span-2 min-w-0">
               <label class="block text-xs font-medium mb-1">ชื่อ/รายละเอียดสัญญา</label>
               <input id="loanName" type="text" required placeholder="เช่น รายการที่ 7 (สัญญาเงินกู้ 100,000 บ.)"
                      class="w-full border rounded-lg px-3 py-2 text-sm" />
             </div>
-            <div class="sm:col-span-2">
+            <div class="sm:col-span-2 min-w-0">
               <label class="block text-xs font-medium mb-1">ชื่อลูกหนี้ (หลายคนคั่นด้วย ,)</label>
               <input id="loanDebtor" type="text" placeholder="เช่น พี่ปู" class="w-full border rounded-lg px-3 py-2 text-sm" />
             </div>
-            <div id="loanOwnerWrap" class="hidden sm:col-span-2">
+            <div id="loanOwnerWrap" class="hidden sm:col-span-2 min-w-0">
               <label class="block text-xs font-medium mb-1">เจ้าของสัญญา (เฉพาะ Admin)</label>
-              <select id="loanOwnerUserId" class="w-full border rounded-lg px-3 py-2 text-sm bg-white"></select>
+              <select id="loanOwnerUserId" class="w-full max-w-full min-w-0 border rounded-lg px-3 py-2 text-sm bg-white"></select>
             </div>
-            <div>
+            <div class="min-w-0">
               <label class="block text-xs font-medium mb-1">เงินต้นเริ่มต้น (บาท)</label>
               <input id="loanPrincipal" type="number" min="1" required placeholder="100000"
                      class="w-full border rounded-lg px-3 py-2 text-sm" />
             </div>
-            <div>
+            <div class="min-w-0">
               <label class="block text-xs font-medium mb-1">ดอกเบี้ยต่อเดือน (%)</label>
               <input id="loanRatePct" type="number" step="0.1" min="0.1" max="100" value="3" required
                      class="w-full border rounded-lg px-3 py-2 text-sm" />
             </div>
-            <div>
+            <div class="min-w-0">
               <label class="block text-xs font-medium mb-1">วันครบกำหนดทุกเดือน (1-31)</label>
               <input id="loanDueDay" type="number" min="1" max="31" value="25" required
                      class="w-full border rounded-lg px-3 py-2 text-sm" />
             </div>
-            <div>
+            <div class="min-w-0">
               <label class="block text-xs font-medium mb-1">วันที่เริ่มสัญญา (วว/ดด/พ.ศ.)</label>
               <input id="loanStartDate" type="text" required class="w-full border rounded-lg px-3 py-2 text-sm" />
             </div>
           </div>
           <button id="btnLoanSubmit" type="submit"
-                  class="w-full bg-emerald-600 text-white py-2 rounded-lg text-sm font-medium hover:bg-emerald-700 disabled:opacity-50">
+                  class="w-full bg-emerald-600 text-white py-2.5 sm:py-2 rounded-lg text-sm font-medium hover:bg-emerald-700 disabled:opacity-50">
             สร้างสัญญาใหม่
           </button>
         </form>
       </div>
 
       <!-- ตารางสรุปสัญญา -->
-      <div class="bg-white rounded-xl shadow overflow-hidden">
+      <div class="bg-white rounded-xl shadow overflow-hidden min-w-0">
         <div class="p-4 border-b flex flex-wrap items-center justify-between gap-2">
           <div class="font-bold text-slate-900">ตารางสรุปสัญญาเงินกู้</div>
           <div class="flex items-center gap-2 text-xs">
@@ -251,7 +267,7 @@
             </select>
           </div>
         </div>
-        <div class="overflow-x-auto">
+        <div class="w-full overflow-x-auto">
           <table class="w-full text-sm text-left">
             <thead class="bg-slate-50 border-b text-slate-600 whitespace-nowrap">
               <tr>
@@ -271,36 +287,36 @@
       </div>
 
       <!-- ตารางประวัติรายการล่าสุด + ตัวกรอง -->
-      <div class="bg-white rounded-xl shadow overflow-hidden">
-        <div class="p-4 border-b flex flex-wrap items-center justify-between gap-3">
-          <div class="flex items-center gap-2">
+      <div class="bg-white rounded-xl shadow overflow-hidden min-w-0">
+        <div class="p-4 border-b flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2">
             <span class="font-bold text-slate-900">ประวัติการรับดอกเบี้ยและคืนเงินต้น</span>
             <span id="txCountBadge" class="text-xs text-slate-500"></span>
           </div>
-          <div class="flex flex-wrap items-center gap-2 text-xs">
-            <label class="inline-flex items-center gap-1 cursor-pointer text-slate-600">
+          <div class="w-full xl:w-auto grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 text-xs">
+            <label class="col-span-2 sm:w-auto inline-flex items-center gap-1.5 cursor-pointer text-slate-600">
               <input id="syncFilterLoan" type="checkbox" /> ตามสัญญาที่เลือกด้านบน
             </label>
-            <select id="filterTxLoan" class="border rounded-lg px-2.5 py-1.5 bg-slate-50">
+            <select id="filterTxLoan" class="col-span-2 sm:w-auto sm:max-w-[220px] min-w-0 border rounded-lg px-2.5 py-1.5 bg-slate-50">
               <option value="ALL">ทุกสัญญา</option>
             </select>
-            <select id="filterTxType" class="border rounded-lg px-2.5 py-1.5 bg-slate-50">
+            <select id="filterTxType" class="w-full sm:w-auto border rounded-lg px-2.5 py-1.5 bg-slate-50">
               <option value="ALL">ทุกประเภท</option>
               <option value="INTEREST">รับดอกเบี้ย</option>
               <option value="REPAYMENT">คืนเงินต้น</option>
             </select>
-            <input id="filterTxSearch" type="text" placeholder="ค้นหางวด / หมายเหตุ..."
-                   class="border rounded-lg px-2.5 py-1.5 w-44" />
-            <select id="txPageSize" class="border rounded-lg px-2.5 py-1.5 bg-slate-50" title="จำนวนรายการต่อหน้า">
+            <select id="txPageSize" class="w-full sm:w-auto border rounded-lg px-2.5 py-1.5 bg-slate-50" title="จำนวนรายการต่อหน้า">
               <option value="10" selected>แสดง 10 รายการ</option>
               <option value="20">แสดง 20 รายการ</option>
               <option value="50">แสดง 50 รายการ</option>
               <option value="100">แสดง 100 รายการ</option>
             </select>
-            <button id="btnClearTxFilter" type="button" class="border rounded-lg px-2.5 py-1.5 bg-white hover:bg-slate-100">ล้างตัวกรอง</button>
+            <input id="filterTxSearch" type="text" placeholder="ค้นหางวด / หมายเหตุ..."
+                   class="col-span-2 sm:w-44 min-w-0 border rounded-lg px-2.5 py-1.5" />
+            <button id="btnClearTxFilter" type="button" class="col-span-2 sm:w-auto border rounded-lg px-2.5 py-1.5 bg-white hover:bg-slate-100">ล้างตัวกรอง</button>
           </div>
         </div>
-        <div class="overflow-x-auto">
+        <div class="w-full overflow-x-auto">
           <table class="w-full text-sm text-left">
             <thead class="bg-slate-50 border-b text-slate-600 whitespace-nowrap">
               <tr>

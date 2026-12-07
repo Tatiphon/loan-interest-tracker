@@ -484,11 +484,12 @@ function renderDueAlerts() {
     }
 
     const card = document.createElement('div');
-    card.className = 'bg-white border border-amber-200 rounded-lg p-3 flex items-center justify-between gap-3';
+    card.className = 'bg-white border border-amber-200 rounded-lg p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 min-w-0';
 
     const info = document.createElement('div');
+    info.className = 'min-w-0 flex-1';
     const title = document.createElement('div');
-    title.className = 'text-sm font-semibold text-slate-900';
+    title.className = 'text-sm font-semibold text-slate-900 break-words';
     title.textContent = `${item.id} - ${item.contractName}${item.debtorName ? ' · ' + item.debtorName : ''}`;
 
     const sub = document.createElement('div');
@@ -504,7 +505,7 @@ function renderDueAlerts() {
 
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'shrink-0 bg-blue-600 text-white text-xs px-3 py-1.5 rounded-lg hover:bg-blue-700';
+    btn.className = 'w-full sm:w-auto shrink-0 bg-blue-600 text-white text-xs px-3 py-2 sm:py-1.5 rounded-lg hover:bg-blue-700 whitespace-nowrap';
     btn.textContent = 'บันทึกรับดอกเบี้ย';
     btn.addEventListener('click', () => {
       document.getElementById('txLoanId').value = item.id;

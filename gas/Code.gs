@@ -32,7 +32,7 @@ const ALLOWED_POST_ACTIONS = [
 const MAX_PAYLOAD_BYTES = 50000;
 const SESSION_TTL_SECONDS = 21600; // 6 ชั่วโมง
 
-const LOAN_HEADERS = ['ID', 'ContractName', 'Principal', 'MonthlyRate', 'DueDay', 'StartDate', 'Status', 'DebtorName'];
+const LOAN_HEADERS = ['ID', 'ContractName', 'Principal', 'MonthlyRate', 'DueDay', 'StartDate', 'Status', 'DebtorName', 'OwnerUserId'];
 const MAX_BATCH_ITEMS = 120;
 const TX_HEADERS = ['ID', 'Env', 'LoanID', 'TxType', 'TxDate', 'PeriodMonth', 'Amount', 'Note', 'RefHash'];
 const USER_HEADERS = ['ID', 'Username', 'PasswordHash', 'Salt', 'DisplayName', 'Role', 'Status', 'CreatedAt'];
@@ -282,23 +282,19 @@ function doPost(e) {
         message = 'ลบผู้ใช้งานเรียบร้อยแล้ว';
         break;
       case 'addLoan':
-        requireAdmin_(auth);
-        result = handleAddLoan_(cfg.sheetId, payload);
+        result = handleAddLoan_(cfg.sheetId, payload, auth);
         message = 'สร้างสัญญาเงินกู้เรียบร้อยแล้ว';
         break;
       case 'updateLoan':
-        requireAdmin_(auth);
-        result = handleUpdateLoan_(cfg.sheetId, payload);
+        result = handleUpdateLoan_(cfg.sheetId, payload, auth);
         message = 'อัปเดตข้อมูลสัญญาเรียบร้อยแล้ว';
         break;
       case 'deleteLoan':
-        requireAdmin_(auth);
-        result = handleDeleteLoan_(cfg.sheetId, cfg.envTag, payload);
+        result = handleDeleteLoan_(cfg.sheetId, cfg.envTag, payload, auth);
         message = 'ลบสัญญาเรียบร้อยแล้ว';
         break;
       case 'updateLoanStatus':
-        requireAdmin_(auth);
-        result = handleUpdateLoanStatus_(cfg.sheetId, payload);
+        result = handleUpdateLoanStatus_(cfg.sheetId, payload, auth);
         message = 'เปลี่ยนสถานะสัญญาเรียบร้อยแล้ว';
         break;
       case 'addTransaction':
@@ -676,7 +672,7 @@ function getTodayParts_() {
   };
 }
 
-/** ตรวจให้แท็บ Loans มีคอลัมน์ DebtorName (คอลัมน์ที่ 8) สำหรับชีตเดิมที่สร้างไว้ก่อนหน้า */
+/** ตรวจให้แท็บ Loans มีคอลัมน์ครบตาม LOAN_HEADERS (รวม DebtorName และ OwnerUserId) สำหรับชีตเดิม */
 function ensureLoanColumns_(loansSheet) {
   if (!loansSheet) return;
   const need = LOAN_HEADERS.length;
@@ -684,9 +680,11 @@ function ensureLoanColumns_(loansSheet) {
     loansSheet.insertColumnsAfter(loansSheet.getMaxColumns(), need - loansSheet.getMaxColumns());
   }
   if (loansSheet.getLastRow() >= 1) {
-    const cell = loansSheet.getRange(1, need);
-    if (String(cell.getValue()).trim() !== LOAN_HEADERS[need - 1]) {
-      cell.setValue(LOAN_HEADERS[need - 1]).setFontWeight('bold');
+    for (let col = 8; col <= need; col++) {
+      const cell = loansSheet.getRange(1, col);
+      if (String(cell.getValue()).trim() !== LOAN_HEADERS[col - 1]) {
+        cell.setValue(LOAN_HEADERS[col - 1]).setFontWeight('bold');
+      }
     }
   }
 }
@@ -780,11 +778,24 @@ function handleGetDashboard_(sheetId, envTag, auth) {
 
   ensureLoanColumns_(loansSheet);
   const loanRows = loansSheet && loansSheet.getLastRow() > 1
-    ? loansSheet.getRange(2, 1, loansSheet.getLastRow() - 1, 8).getValues()
+    ? loansSheet.getRange(2, 1, loansSheet.getLastRow() - 1, LOAN_HEADERS.length).getValues()
     : [];
   const txRows = txSheet && txSheet.getLastRow() > 1
     ? txSheet.getRange(2, 1, txSheet.getLastRow() - 1, 9).getValues()
     : [];
+
+  const userDisplayMap = {};
+  if (usersSheet && usersSheet.getLastRow() > 1) {
+    usersSheet.getRange(2, 1, usersSheet.getLastRow() - 1, 8).getValues().forEach(u => {
+      const uid = String(u[0] || '').trim();
+      if (uid) userDisplayMap[uid] = String(u[4] || u[1] || uid);
+    });
+  }
+
+  const isAdminUser = auth && auth.role === 'ADMIN';
+  const visibleLoanRows = isAdminUser
+    ? loanRows
+    : loanRows.filter(r => String(r[8] || '').trim() === auth.userId);
 
   const envTxs = txRows
     .filter(r => String(r[1]).toUpperCase() === envTag)
@@ -803,8 +814,9 @@ function handleGetDashboard_(sheetId, envTag, auth) {
     });
   const currentPeriod = getCurrentThaiPeriod_();
 
-  const loans = loanRows.map(r => {
+  const loans = visibleLoanRows.map(r => {
     const id = String(r[0]);
+    const ownerUserId = String(r[8] || '').trim();
     const principal = Number(r[2]) || 0;
     const monthlyRate = Number(r[3]) || 0;
     const dueDay = Number(r[4]) || 1;
@@ -834,6 +846,8 @@ function handleGetDashboard_(sheetId, envTag, auth) {
       id,
       contractName: String(r[1]),
       debtorName: String(r[7] || ''),
+      ownerUserId,
+      ownerDisplayName: ownerUserId ? (userDisplayMap[ownerUserId] || ownerUserId) : '',
       principal,
       monthlyRate,
       dueDay,
@@ -851,8 +865,11 @@ function handleGetDashboard_(sheetId, envTag, auth) {
     };
   });
 
+  const visibleLoanIds = {};
+  loans.forEach(l => { visibleLoanIds[l.id] = true; });
+
   const transactions = envTxs
-    .slice()
+    .filter(t => isAdminUser || visibleLoanIds[t.loanId])
     .sort((a, b) => {
       const ka = a.dateParts ? dateKey_(a.dateParts) : 0;
       const kb = b.dateParts ? dateKey_(b.dateParts) : 0;
@@ -882,7 +899,7 @@ function handleGetDashboard_(sheetId, envTag, auth) {
     },
     loans,
     recentTransactions: transactions,
-    transactionsCount: envTxs.length
+    transactionsCount: transactions.length
   };
 }
 
@@ -910,21 +927,35 @@ function validateLoanPayload_(payload) {
   return { contractName, debtorName, principal, monthlyRate, dueDay, startDate };
 }
 
-function handleAddLoan_(sheetId, payload) {
+function handleAddLoan_(sheetId, payload, auth) {
   const v = validateLoanPayload_(payload);
   const ss = openSpreadsheet_(sheetId);
   const loansSheet = ss.getSheetByName('Loans');
   if (!loansSheet) throw notFoundError_('ไม่พบแท็บ Loans กรุณากดตั้งค่าฐานข้อมูลในหน้า Admin');
 
+  const isAdminUser = auth && auth.role === 'ADMIN';
+  const requestedOwner = sanitizeCell_(payload.ownerUserId, 40);
+  const ownerUserId = (isAdminUser && requestedOwner) ? requestedOwner : (auth ? auth.userId : '');
+
   const id = 'LN-' + Utilities.getUuid().slice(0, 6).toUpperCase();
   const newRow = loansSheet.getLastRow() + 1;
   loansSheet.getRange(newRow, 6).setNumberFormat('@');
   ensureLoanColumns_(loansSheet);
-  loansSheet.getRange(newRow, 1, 1, 8).setValues([[id, v.contractName, v.principal, v.monthlyRate, v.dueDay, v.startDate, 'ACTIVE', v.debtorName]]);
-  return { id, contractName: v.contractName, principal: v.principal };
+  loansSheet.getRange(newRow, 1, 1, LOAN_HEADERS.length).setValues([[
+    id,
+    v.contractName,
+    v.principal,
+    v.monthlyRate,
+    v.dueDay,
+    v.startDate,
+    'ACTIVE',
+    v.debtorName,
+    ownerUserId
+  ]]);
+  return { id, contractName: v.contractName, principal: v.principal, ownerUserId };
 }
 
-function handleUpdateLoan_(sheetId, payload) {
+function handleUpdateLoan_(sheetId, payload, auth) {
   const loanId = String(payload.loanId || '').trim();
   if (!loanId) throw validationError_('กรุณาระบุรหัสสัญญา');
 
@@ -938,27 +969,36 @@ function handleUpdateLoan_(sheetId, payload) {
   const loansSheet = ss.getSheetByName('Loans');
   if (!loansSheet) throw notFoundError_('ไม่พบแท็บ Loans');
 
+  const isAdminUser = auth && auth.role === 'ADMIN';
   const rows = loansSheet.getDataRange().getValues();
   for (let i = 1; i < rows.length; i++) {
     if (String(rows[i][0]) === loanId) {
+      const currentOwnerId = String(rows[i][8] || '').trim();
+      if (!isAdminUser && currentOwnerId !== auth.userId) {
+        throw forbiddenError_('คุณไม่มีสิทธิ์แก้ไขสัญญานี้');
+      }
+      const requestedOwner = payload.ownerUserId !== undefined ? sanitizeCell_(payload.ownerUserId, 40) : currentOwnerId;
+      const nextOwnerId = isAdminUser ? requestedOwner : currentOwnerId;
+
       loansSheet.getRange(i + 1, 6).setNumberFormat('@');
       ensureLoanColumns_(loansSheet);
-      loansSheet.getRange(i + 1, 2, 1, 7).setValues([[
+      loansSheet.getRange(i + 1, 2, 1, LOAN_HEADERS.length - 1).setValues([[
         v.contractName,
         v.principal,
         v.monthlyRate,
         v.dueDay,
         v.startDate,
         status,
-        v.debtorName
+        v.debtorName,
+        nextOwnerId
       ]]);
-      return { id: loanId, contractName: v.contractName, status };
+      return { id: loanId, contractName: v.contractName, status, ownerUserId: nextOwnerId };
     }
   }
   throw notFoundError_('ไม่พบรหัสสัญญาที่ต้องการแก้ไข');
 }
 
-function handleDeleteLoan_(sheetId, envTag, payload) {
+function handleDeleteLoan_(sheetId, envTag, payload, auth) {
   const loanId = String(payload.loanId || '').trim();
   const deleteTransactions = Boolean(payload.deleteTransactions);
   if (!loanId) throw validationError_('กรุณาระบุรหัสสัญญา');
@@ -968,10 +1008,15 @@ function handleDeleteLoan_(sheetId, envTag, payload) {
   const txSheet = ss.getSheetByName('Transactions');
   if (!loansSheet) throw notFoundError_('ไม่พบแท็บ Loans');
 
+  const isAdminUser = auth && auth.role === 'ADMIN';
   let deleted = false;
   const loanRows = loansSheet.getDataRange().getValues();
   for (let i = loanRows.length - 1; i >= 1; i--) {
     if (String(loanRows[i][0]) === loanId) {
+      const currentOwnerId = String(loanRows[i][8] || '').trim();
+      if (!isAdminUser && currentOwnerId !== auth.userId) {
+        throw forbiddenError_('คุณไม่มีสิทธิ์ลบสัญญานี้');
+      }
       loansSheet.deleteRow(i + 1);
       deleted = true;
       break;
@@ -993,7 +1038,7 @@ function handleDeleteLoan_(sheetId, envTag, payload) {
   return { id: loanId, deletedTxCount };
 }
 
-function handleUpdateLoanStatus_(sheetId, payload) {
+function handleUpdateLoanStatus_(sheetId, payload, auth) {
   const loanId = String(payload.loanId || '').trim();
   const status = String(payload.status || '').toUpperCase();
   if (!loanId || !['ACTIVE', 'CLOSED'].includes(status)) {
@@ -1004,9 +1049,14 @@ function handleUpdateLoanStatus_(sheetId, payload) {
   const loansSheet = ss.getSheetByName('Loans');
   if (!loansSheet) throw notFoundError_('ไม่พบแท็บ Loans');
 
+  const isAdminUser = auth && auth.role === 'ADMIN';
   const rows = loansSheet.getDataRange().getValues();
   for (let i = 1; i < rows.length; i++) {
     if (String(rows[i][0]) === loanId) {
+      const currentOwnerId = String(rows[i][8] || '').trim();
+      if (!isAdminUser && currentOwnerId !== auth.userId) {
+        throw forbiddenError_('คุณไม่มีสิทธิ์เปลี่ยนสถานะสัญญานี้');
+      }
       loansSheet.getRange(i + 1, 7).setValue(status);
       return { id: loanId, status };
     }
@@ -1033,7 +1083,12 @@ function findLoanRow_(loansSheet, loanId) {
   const rows = loansSheet.getDataRange().getValues();
   for (let i = 1; i < rows.length; i++) {
     if (String(rows[i][0]) === loanId) {
-      return { rowIndex: i + 1, principal: Number(rows[i][2]) || 0, status: String(rows[i][6] || 'ACTIVE').toUpperCase() };
+      return {
+        rowIndex: i + 1,
+        principal: Number(rows[i][2]) || 0,
+        status: String(rows[i][6] || 'ACTIVE').toUpperCase(),
+        ownerUserId: String(rows[i][8] || '').trim()
+      };
     }
   }
   return null;
@@ -1098,6 +1153,10 @@ function handleAddTransaction_(sheetId, envTag, payload, auth) {
 
   const loan = findLoanRow_(loansSheet, loanId);
   if (!loan) throw notFoundError_('ไม่พบสัญญาเงินกู้ที่เลือก');
+  const isAdminUser = auth && auth.role === 'ADMIN';
+  if (!isAdminUser && loan.ownerUserId !== auth.userId) {
+    throw forbiddenError_('คุณไม่มีสิทธิ์บันทึกรายการในสัญญานี้');
+  }
 
   if (v.txType === 'REPAYMENT') {
     const repaid = sumRepaymentsExcluding_(txSheet.getDataRange().getValues(), envTag, loanId, '');
@@ -1146,14 +1205,20 @@ function handleAddTransactionsBatch_(sheetId, envTag, payload, auth) {
   const txSheet = ss.getSheetByName('Transactions');
   if (!loansSheet || !txSheet) throw notFoundError_('ไม่พบแท็บ Loans/Transactions กรุณากดตั้งค่าฐานข้อมูลในหน้า Admin');
 
-  const loanIds = {};
-  loansSheet.getDataRange().getValues().slice(1).forEach(r => { loanIds[String(r[0])] = true; });
+  const isAdminUser = auth && auth.role === 'ADMIN';
+  const loanOwners = {};
+  loansSheet.getDataRange().getValues().slice(1).forEach(r => {
+    loanOwners[String(r[0])] = String(r[8] || '').trim();
+  });
 
   const userTag = auth && auth.username ? ` [โดย ${auth.username}]` : '';
   const rows = items.map((it, idx) => {
     const loanId = sanitizeCell_(it.loanId, 40);
-    if (!loanId || !loanIds[loanId]) {
+    if (!loanId || !(loanId in loanOwners)) {
       throw validationError_(`รายการที่ ${idx + 1}: ไม่พบสัญญาเงินกู้`);
+    }
+    if (!isAdminUser && loanOwners[loanId] !== auth.userId) {
+      throw forbiddenError_(`รายการที่ ${idx + 1}: คุณไม่มีสิทธิ์บันทึกรายการในสัญญานี้`);
     }
     let v;
     try {

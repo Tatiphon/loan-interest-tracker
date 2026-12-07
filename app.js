@@ -268,15 +268,17 @@ function applyRoleUI() {
 
   document.getElementById('headerSubtitle').textContent = adminMode
     ? 'โหมดผู้ดูแลระบบ — จัดการสัญญา ผู้ใช้งาน และการเชื่อมต่อ Google Sheets'
-    : 'โหมดผู้ใช้งาน — ดูสรุปสัญญา แจ้งเตือน และบันทึกรับดอกเบี้ย/คืนเงินต้น';
+    : 'โหมดผู้ใช้งาน — จัดการสัญญาของคุณ ดูสรุป แจ้งเตือน และบันทึกรับดอกเบี้ย/คืนเงินต้น';
 
   // แสดง/ซ่อนส่วนเฉพาะ Admin
   document.getElementById('tabBtnAdmin').classList.toggle('hidden', !adminMode);
-  document.getElementById('loanForm').classList.toggle('hidden', !adminMode);
+  document.getElementById('loanForm').classList.remove('hidden');
+  document.getElementById('loanOwnerWrap').classList.toggle('hidden', !adminMode);
+  document.getElementById('loanFormRoleBadge').textContent = adminMode ? 'Admin' : 'สัญญาของคุณ';
   document.getElementById('txActionColHeader').classList.toggle('hidden', !adminMode);
 
   const formsGrid = document.getElementById('formsGrid');
-  formsGrid.className = adminMode ? 'grid grid-cols-1 lg:grid-cols-2 gap-6' : 'grid grid-cols-1 gap-6';
+  formsGrid.className = 'grid grid-cols-1 lg:grid-cols-2 gap-6';
 
   if (!adminMode) {
     switchTab('dashboard');
@@ -284,6 +286,7 @@ function applyRoleUI() {
     document.getElementById('adminUrlUat').value = getGasUrl('uat');
     document.getElementById('adminUrlProd').value = getGasUrl('production');
     document.getElementById('adminMasterToken').value = getMasterToken(env);
+    loadUsers();
   }
 }
 
@@ -303,9 +306,10 @@ function switchTab(tab) {
   const btnDash = document.getElementById('tabBtnDashboard');
   const btnAdmin = document.getElementById('tabBtnAdmin');
 
+  const adminMode = isAdmin();
   if (isDash) {
     btnDash.className = 'px-4 py-2 text-sm font-semibold rounded-t-lg bg-white text-blue-700 border border-b-0 border-slate-200';
-    btnAdmin.className = 'px-4 py-2 text-sm font-semibold rounded-t-lg text-slate-600 hover:text-slate-900 hover:bg-slate-200/60';
+    btnAdmin.className = `${adminMode ? '' : 'hidden '}px-4 py-2 text-sm font-semibold rounded-t-lg text-slate-600 hover:text-slate-900 hover:bg-slate-200/60`;
   } else {
     btnAdmin.className = 'px-4 py-2 text-sm font-semibold rounded-t-lg bg-white text-blue-700 border border-b-0 border-slate-200';
     btnDash.className = 'px-4 py-2 text-sm font-semibold rounded-t-lg text-slate-600 hover:text-slate-900 hover:bg-slate-200/60';
@@ -539,7 +543,7 @@ function renderLoanTable() {
 
     const cells = [
       { text: item.id, cls: 'p-3 font-mono text-xs text-slate-600' },
-      { text: item.contractName, cls: 'p-3 font-medium', debtor: item.debtorName },
+      { text: item.contractName, cls: 'p-3 font-medium', debtor: item.debtorName, owner: adminMode ? item.ownerDisplayName : '' },
       { text: fmtNum(item.balance), cls: 'p-3 text-right', sub: isClosed && item.balance > 0 ? 'ยังไม่ลงวันคืนเงินต้น' : '' },
       { text: fmtNum(item.currentMonthlyInterest), cls: 'p-3 text-right', sub: isClosed ? `เดิม ${fmtNum(item.principal * item.monthlyRate)}/ด.` : '' },
       { text: `วันที่ ${item.dueDay}`, cls: 'p-3 text-center text-xs text-slate-600' }
@@ -553,6 +557,12 @@ function renderLoanTable() {
         d.className = 'text-xs font-normal text-slate-500';
         d.textContent = `ลูกหนี้: ${c.debtor}`;
         td.appendChild(d);
+      }
+      if (c.owner) {
+        const o = document.createElement('div');
+        o.className = 'text-[11px] font-normal text-indigo-600';
+        o.textContent = `เจ้าของ: ${c.owner}`;
+        td.appendChild(o);
       }
       if (c.sub) {
         const subEl = document.createElement('div');
@@ -592,7 +602,7 @@ function renderLoanTable() {
     const tdAct = document.createElement('td');
     tdAct.className = 'p-3 text-center';
     const wrap = document.createElement('div');
-    wrap.className = 'flex items-center justify-center gap-1.5';
+    wrap.className = 'flex flex-wrap items-center justify-center gap-1.5';
 
     const btnHistory = document.createElement('button');
     btnHistory.type = 'button';
@@ -601,14 +611,26 @@ function renderLoanTable() {
     btnHistory.addEventListener('click', () => openLoanHistory(item.id));
     wrap.appendChild(btnHistory);
 
-    if (adminMode) {
-      const btnStatus = document.createElement('button');
-      btnStatus.type = 'button';
-      btnStatus.className = 'text-xs px-2 py-1 rounded border hover:bg-slate-100';
-      btnStatus.textContent = isClosed ? 'เปิดใหม่' : 'ปิดยอด';
-      btnStatus.addEventListener('click', () => toggleStatus(item.id, isClosed ? 'ACTIVE' : 'CLOSED'));
-      wrap.appendChild(btnStatus);
-    }
+    const btnEdit = document.createElement('button');
+    btnEdit.type = 'button';
+    btnEdit.className = 'text-xs px-2 py-1 rounded border border-slate-300 hover:bg-slate-100';
+    btnEdit.textContent = 'แก้ไข';
+    btnEdit.addEventListener('click', () => openEditLoanModal(item));
+    wrap.appendChild(btnEdit);
+
+    const btnStatus = document.createElement('button');
+    btnStatus.type = 'button';
+    btnStatus.className = 'text-xs px-2 py-1 rounded border hover:bg-slate-100';
+    btnStatus.textContent = isClosed ? 'เปิดใหม่' : 'ปิดยอด';
+    btnStatus.addEventListener('click', () => toggleStatus(item.id, isClosed ? 'ACTIVE' : 'CLOSED'));
+    wrap.appendChild(btnStatus);
+
+    const btnDel = document.createElement('button');
+    btnDel.type = 'button';
+    btnDel.className = 'text-xs px-2 py-1 rounded border border-rose-200 text-rose-600 hover:bg-rose-50';
+    btnDel.textContent = 'ลบ';
+    btnDel.addEventListener('click', () => deleteLoan(item));
+    wrap.appendChild(btnDel);
 
     tdAct.appendChild(wrap);
     tr.appendChild(tdAct);
@@ -1030,12 +1052,35 @@ async function loadDashboard() {
   }
 }
 
+function populateLoanOwnerSelect() {
+  const sel = document.getElementById('loanOwnerUserId');
+  if (!sel || !isAdmin()) return;
+  const currentVal = sel.value || (appState.user ? appState.user.id : '');
+  sel.innerHTML = '';
+  const users = appState.users || [];
+  if (users.length === 0 && appState.user) {
+    const opt = document.createElement('option');
+    opt.value = appState.user.id;
+    opt.textContent = `${appState.user.displayName || appState.user.username} (${appState.user.role})`;
+    sel.appendChild(opt);
+    return;
+  }
+  users.forEach(u => {
+    const opt = document.createElement('option');
+    opt.value = u.id;
+    opt.textContent = `${u.displayName || u.username} (@${u.username} · ${u.role})`;
+    if (u.id === currentVal) opt.selected = true;
+    sel.appendChild(opt);
+  });
+}
+
 async function loadUsers() {
   if (!isAdmin()) return;
   try {
     const res = await callAPI('getUsers', {}, { method: 'GET' });
     appState.users = res.data.users || [];
     renderAdminUsersTable();
+    populateLoanOwnerSelect();
   } catch (err) {
     console.error('loadUsers error:', err);
   }
@@ -1569,6 +1614,20 @@ async function deleteUser(u) {
 }
 
 async function openEditLoanModal(loan) {
+  const adminMode = isAdmin();
+  const ownerOptionsHtml = (appState.users || []).map(u => {
+    const label = `${escapeHtml(u.displayName || u.username)} (@${escapeHtml(u.username)} · ${escapeHtml(u.role)})`;
+    return `<option value="${escapeHtml(u.id)}" ${loan.ownerUserId === u.id ? 'selected' : ''}>${label}</option>`;
+  }).join('');
+  const ownerFieldHtml = (adminMode && ownerOptionsHtml) ? `
+        <div>
+          <label class="block text-xs font-medium mb-1">เจ้าของสัญญา (เฉพาะ Admin)</label>
+          <select id="swalOwnerUserId" class="w-full border rounded-lg px-3 py-2">
+            <option value="" ${!loan.ownerUserId ? 'selected' : ''}>— ไม่ระบุ (เห็นเฉพาะ Admin) —</option>
+            ${ownerOptionsHtml}
+          </select>
+        </div>` : '';
+
   const { value: formValues } = await Swal.fire({
     title: `แก้ไขสัญญา ${escapeHtml(loan.id)}`,
     html: `
@@ -1581,6 +1640,7 @@ async function openEditLoanModal(loan) {
           <label class="block text-xs font-medium mb-1">ชื่อลูกหนี้ (หลายคนคั่นด้วย ,)</label>
           <input id="swalDebtor" class="w-full border rounded-lg px-3 py-2" value="${escapeHtml(loan.debtorName || '')}" />
         </div>
+        ${ownerFieldHtml}
         <div class="grid grid-cols-2 gap-2">
           <div>
             <label class="block text-xs font-medium mb-1">เงินต้นเริ่มต้น (บาท)</label>
@@ -1621,16 +1681,19 @@ async function openEditLoanModal(loan) {
         Swal.showValidationMessage('กรุณากรอกวันเริ่มสัญญาให้ถูกต้อง เช่น 07/09/2567');
         return false;
       }
-      return {
-      loanId: loan.id,
-      debtorName: document.getElementById('swalDebtor').value.trim(),
-      contractName: document.getElementById('swalContractName').value.trim(),
-      principal: Number(document.getElementById('swalPrincipal').value),
-      monthlyRate: Number(document.getElementById('swalRatePct').value) / 100,
-      dueDay: Number(document.getElementById('swalDueDay').value),
-      startDate,
-      status: document.getElementById('swalStatus').value
+      const data = {
+        loanId: loan.id,
+        debtorName: document.getElementById('swalDebtor').value.trim(),
+        contractName: document.getElementById('swalContractName').value.trim(),
+        principal: Number(document.getElementById('swalPrincipal').value),
+        monthlyRate: Number(document.getElementById('swalRatePct').value) / 100,
+        dueDay: Number(document.getElementById('swalDueDay').value),
+        startDate,
+        status: document.getElementById('swalStatus').value
       };
+      const ownerEl = document.getElementById('swalOwnerUserId');
+      if (ownerEl) data.ownerUserId = ownerEl.value;
+      return data;
     }
   });
 
@@ -1946,11 +2009,16 @@ document.getElementById('loanForm').addEventListener('submit', async (e) => {
       dueDay: Number(document.getElementById('loanDueDay').value),
       startDate: loanStartIso
     };
+    if (isAdmin()) {
+      const ownerEl = document.getElementById('loanOwnerUserId');
+      if (ownerEl && ownerEl.value) payload.ownerUserId = ownerEl.value;
+    }
     const res = await callAPI('addLoan', payload);
     await Swal.fire({ icon: 'success', title: 'สร้างสัญญาสำเร็จ', text: res.message });
     e.target.reset();
     document.getElementById('loanRatePct').value = 3;
     document.getElementById('loanDueDay').value = 25;
+    populateLoanOwnerSelect();
     writeDateField('loanStartDate', todayStr);
     await loadDashboard();
   } catch (err) {

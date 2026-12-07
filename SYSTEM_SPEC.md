@@ -10,7 +10,7 @@
 
 ## 2. Google Sheets Database Schema
 ### Tab: `Loans` (Row 1 Headers)
-`ID` | `ContractName` | `Principal` | `MonthlyRate` | `DueDay` | `StartDate` | `Status` (`ACTIVE` / `CLOSED`)
+`ID` | `ContractName` | `Principal` | `MonthlyRate` | `DueDay` | `StartDate` | `Status` (`ACTIVE` / `CLOSED`) | `DebtorName` | `OwnerUserId`
 
 ### Tab: `Transactions` (Row 1 Headers)
 `ID` | `Env` (`UAT` / `PROD`) | `LoanID` | `TxType` (`INTEREST` / `REPAYMENT`) | `TxDate` | `PeriodMonth` | `Amount` | `Note` | `RefHash`
@@ -19,9 +19,9 @@
 `ID` | `Username` | `PasswordHash` (Salted SHA-256) | `Salt` | `DisplayName` | `Role` (`ADMIN` / `USER`) | `Status` (`ACTIVE` / `DISABLED`) | `CreatedAt`
 
 ## 3. Role-Based Access Control (RBAC)
-- **`USER` Dashboard:** ดู KPI, แจ้งเตือนครบกำหนดชำระ, บันทึกรับดอกเบี้ย/คืนเงินต้น, ดูตารางสรุปสัญญา, ดู/กรองประวัติธุรกรรม, เปลี่ยนรหัสผ่านตนเอง
+- **`USER` Dashboard:** เห็นเฉพาะสัญญาและธุรกรรมของตนเอง (`OwnerUserId`), สร้าง/แก้ไข/ปิดยอด/ลบสัญญาของตนเอง, ดู KPI, แจ้งเตือนครบกำหนดชำระ, บันทึกรับดอกเบี้ย/คืนเงินต้นในสัญญาของตนเอง, เปลี่ยนรหัสผ่านตนเอง
 - **`ADMIN` Dashboard + Admin Panel:**
-  - สิทธิ์ทั้งหมดของ `USER` + สร้าง/แก้ไข/ลบสัญญา, เปลี่ยนสถานะสัญญา, ลบธุรกรรม
+  - เห็นสัญญาและธุรกรรมทั้งหมดในระบบ, กำหนด/โอนย้ายเจ้าของสัญญา (`OwnerUserId`), แก้ไข/ลบธุรกรรม
   - เชื่อมต่อและทดสอบ Google Sheets จริง (`checkConnection`), สร้างแท็บฐานข้อมูล (`initDatabase`), นำเข้าข้อมูลตั้งต้น
   - จัดการผู้ใช้งานและรหัสผ่าน (`getUsers`, `addUser`, `updateUser`, `resetUserPassword`, `deleteUser`)
 

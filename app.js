@@ -542,11 +542,11 @@ function renderLoanTable() {
     const isClosed = item.status === 'CLOSED';
 
     const cells = [
-      { text: item.id, cls: 'p-3 font-mono text-xs text-slate-600' },
-      { text: item.contractName, cls: 'p-3 font-medium', debtor: item.debtorName, owner: adminMode ? item.ownerDisplayName : '' },
-      { text: fmtNum(item.balance), cls: 'p-3 text-right', sub: isClosed && item.balance > 0 ? 'ยังไม่ลงวันคืนเงินต้น' : '' },
-      { text: fmtNum(item.currentMonthlyInterest), cls: 'p-3 text-right', sub: isClosed ? `เดิม ${fmtNum(item.principal * item.monthlyRate)}/ด.` : '' },
-      { text: `วันที่ ${item.dueDay}`, cls: 'p-3 text-center text-xs text-slate-600' }
+      { text: item.id, cls: 'p-3 font-mono text-xs text-slate-600 whitespace-nowrap' },
+      { text: item.contractName, cls: 'p-3 font-medium min-w-[200px]', debtor: item.debtorName, owner: adminMode ? item.ownerDisplayName : '' },
+      { text: fmtNum(item.balance), cls: 'p-3 text-right whitespace-nowrap', sub: isClosed && item.balance > 0 ? 'ยังไม่ลงวันคืนเงินต้น' : '' },
+      { text: fmtNum(item.currentMonthlyInterest), cls: 'p-3 text-right whitespace-nowrap', sub: isClosed ? `เดิม ${fmtNum(item.principal * item.monthlyRate)}/ด.` : '' },
+      { text: `วันที่ ${item.dueDay}`, cls: 'p-3 text-center text-xs text-slate-600 whitespace-nowrap' }
     ];
     cells.forEach((c, idx) => {
       const td = document.createElement('td');
@@ -573,7 +573,7 @@ function renderLoanTable() {
       tr.appendChild(td);
       if (idx === 3) {
         const tdInt = document.createElement('td');
-        tdInt.className = 'p-3 text-right';
+        tdInt.className = 'p-3 text-right whitespace-nowrap';
         const main = document.createElement('div');
         main.className = 'font-semibold text-indigo-700';
         main.textContent = fmtNum(item.interestAccrued);
@@ -592,42 +592,42 @@ function renderLoanTable() {
     });
 
     const tdStatus = document.createElement('td');
-    tdStatus.className = 'p-3 text-center';
+    tdStatus.className = 'p-3 text-center whitespace-nowrap';
     const badge = document.createElement('span');
-    badge.className = `px-2.5 py-0.5 rounded-full text-xs font-medium ${isClosed ? 'bg-slate-200 text-slate-700' : 'bg-emerald-100 text-emerald-800'}`;
+    badge.className = `inline-block whitespace-nowrap px-2.5 py-0.5 rounded-full text-xs font-medium ${isClosed ? 'bg-slate-200 text-slate-700' : 'bg-emerald-100 text-emerald-800'}`;
     badge.textContent = isClosed ? 'ปิดยอดแล้ว' : 'กำลังดำเนินการ';
     tdStatus.appendChild(badge);
     tr.appendChild(tdStatus);
 
     const tdAct = document.createElement('td');
-    tdAct.className = 'p-3 text-center';
+    tdAct.className = 'p-3 text-center whitespace-nowrap';
     const wrap = document.createElement('div');
-    wrap.className = 'flex flex-wrap items-center justify-center gap-1.5';
+    wrap.className = 'flex flex-nowrap items-center justify-center gap-1.5 whitespace-nowrap';
 
     const btnHistory = document.createElement('button');
     btnHistory.type = 'button';
-    btnHistory.className = 'text-xs px-2 py-1 rounded border border-blue-200 text-blue-700 hover:bg-blue-50';
+    btnHistory.className = 'text-xs px-2.5 py-1 rounded border border-blue-200 text-blue-700 hover:bg-blue-50 whitespace-nowrap';
     btnHistory.textContent = 'ดูประวัติ';
     btnHistory.addEventListener('click', () => openLoanHistory(item.id));
     wrap.appendChild(btnHistory);
 
     const btnEdit = document.createElement('button');
     btnEdit.type = 'button';
-    btnEdit.className = 'text-xs px-2 py-1 rounded border border-slate-300 hover:bg-slate-100';
+    btnEdit.className = 'text-xs px-2.5 py-1 rounded border border-slate-300 hover:bg-slate-100 whitespace-nowrap';
     btnEdit.textContent = 'แก้ไข';
     btnEdit.addEventListener('click', () => openEditLoanModal(item));
     wrap.appendChild(btnEdit);
 
     const btnStatus = document.createElement('button');
     btnStatus.type = 'button';
-    btnStatus.className = 'text-xs px-2 py-1 rounded border hover:bg-slate-100';
+    btnStatus.className = 'text-xs px-2.5 py-1 rounded border hover:bg-slate-100 whitespace-nowrap';
     btnStatus.textContent = isClosed ? 'เปิดใหม่' : 'ปิดยอด';
     btnStatus.addEventListener('click', () => toggleStatus(item.id, isClosed ? 'ACTIVE' : 'CLOSED'));
     wrap.appendChild(btnStatus);
 
     const btnDel = document.createElement('button');
     btnDel.type = 'button';
-    btnDel.className = 'text-xs px-2 py-1 rounded border border-rose-200 text-rose-600 hover:bg-rose-50';
+    btnDel.className = 'text-xs px-2.5 py-1 rounded border border-rose-200 text-rose-600 hover:bg-rose-50 whitespace-nowrap';
     btnDel.textContent = 'ลบ';
     btnDel.addEventListener('click', () => deleteLoan(item));
     wrap.appendChild(btnDel);
@@ -902,11 +902,11 @@ function renderAdminPanel() {
     const tr = document.createElement('tr');
     const isClosed = item.status === 'CLOSED';
     [
-      { text: item.id, cls: 'p-3 font-mono text-xs text-slate-600' },
-      { text: item.contractName, cls: 'p-3 font-medium', debtor: item.debtorName },
-      { text: fmtNum(item.principal), cls: 'p-3 text-right' },
-      { text: `${(item.monthlyRate * 100).toFixed(2)}%`, cls: 'p-3 text-right' },
-      { text: `ทุกวันที่ ${item.dueDay}`, cls: 'p-3 text-center text-xs' },
+      { text: item.id, cls: 'p-3 font-mono text-xs text-slate-600 whitespace-nowrap' },
+      { text: item.contractName, cls: 'p-3 font-medium min-w-[200px]', debtor: item.debtorName },
+      { text: fmtNum(item.principal), cls: 'p-3 text-right whitespace-nowrap' },
+      { text: `${(item.monthlyRate * 100).toFixed(2)}%`, cls: 'p-3 text-right whitespace-nowrap' },
+      { text: `ทุกวันที่ ${item.dueDay}`, cls: 'p-3 text-center text-xs whitespace-nowrap' },
       { text: item.startDate ? fmtDateTh(item.startDate) : '-', cls: 'p-3 text-center text-xs whitespace-nowrap' }
     ].forEach(c => {
       const td = document.createElement('td');
@@ -928,27 +928,27 @@ function renderAdminPanel() {
     });
 
     const tdStatus = document.createElement('td');
-    tdStatus.className = 'p-3 text-center';
+    tdStatus.className = 'p-3 text-center whitespace-nowrap';
     const badge = document.createElement('span');
-    badge.className = `px-2.5 py-0.5 rounded-full text-xs font-medium ${isClosed ? 'bg-slate-200 text-slate-700' : 'bg-emerald-100 text-emerald-800'}`;
+    badge.className = `inline-block whitespace-nowrap px-2.5 py-0.5 rounded-full text-xs font-medium ${isClosed ? 'bg-slate-200 text-slate-700' : 'bg-emerald-100 text-emerald-800'}`;
     badge.textContent = isClosed ? 'CLOSED' : 'ACTIVE';
     tdStatus.appendChild(badge);
     tr.appendChild(tdStatus);
 
     const tdAct = document.createElement('td');
-    tdAct.className = 'p-3 text-center';
+    tdAct.className = 'p-3 text-center whitespace-nowrap';
     const wrap = document.createElement('div');
-    wrap.className = 'flex items-center justify-center gap-1.5';
+    wrap.className = 'flex flex-nowrap items-center justify-center gap-1.5 whitespace-nowrap';
 
     const btnEdit = document.createElement('button');
     btnEdit.type = 'button';
-    btnEdit.className = 'text-xs px-2.5 py-1 rounded border border-slate-300 hover:bg-slate-100';
+    btnEdit.className = 'text-xs px-2.5 py-1 rounded border border-slate-300 hover:bg-slate-100 whitespace-nowrap';
     btnEdit.textContent = 'แก้ไข';
     btnEdit.addEventListener('click', () => openEditLoanModal(item));
 
     const btnDel = document.createElement('button');
     btnDel.type = 'button';
-    btnDel.className = 'text-xs px-2.5 py-1 rounded border border-rose-200 text-rose-600 hover:bg-rose-50';
+    btnDel.className = 'text-xs px-2.5 py-1 rounded border border-rose-200 text-rose-600 hover:bg-rose-50 whitespace-nowrap';
     btnDel.textContent = 'ลบ';
     btnDel.addEventListener('click', () => deleteLoan(item));
 

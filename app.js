@@ -275,7 +275,7 @@ function applyRoleUI() {
   document.getElementById('loanForm').classList.remove('hidden');
   document.getElementById('loanOwnerWrap').classList.toggle('hidden', !adminMode);
   document.getElementById('loanFormRoleBadge').textContent = adminMode ? 'Admin' : 'สัญญาของคุณ';
-  document.getElementById('txActionColHeader').classList.toggle('hidden', !adminMode);
+  document.getElementById('txActionColHeader').classList.remove('hidden');
 
   const formsGrid = document.getElementById('formsGrid');
   formsGrid.className = 'grid grid-cols-1 lg:grid-cols-2 gap-6';
@@ -644,7 +644,6 @@ function renderTransactionTable() {
   const loanFilter = document.getElementById('filterTxLoan').value;
   const typeFilter = document.getElementById('filterTxType').value;
   const search = document.getElementById('filterTxSearch').value.trim().toLowerCase();
-  const adminMode = isAdmin();
 
   const loanMap = new Map(appState.loans.map(l => [l.id, l]));
   const txs = appState.transactions
@@ -687,7 +686,7 @@ function renderTransactionTable() {
   if (txs.length === 0) {
     const tr = document.createElement('tr');
     const td = document.createElement('td');
-    td.colSpan = adminMode ? 7 : 6;
+    td.colSpan = 7;
     td.className = 'p-6 text-center text-slate-400';
     td.textContent = 'ไม่พบประวัติรายการตามเงื่อนไขที่เลือก';
     tr.appendChild(td);
@@ -726,23 +725,21 @@ function renderTransactionTable() {
       tr.appendChild(td);
     });
 
-    if (adminMode) {
-      const tdAct = document.createElement('td');
-      tdAct.className = 'p-3 text-center whitespace-nowrap';
-      const btnEdit = document.createElement('button');
-      btnEdit.type = 'button';
-      btnEdit.className = 'text-xs px-2 py-1 mr-1 rounded border border-blue-200 text-blue-700 hover:bg-blue-50';
-      btnEdit.textContent = 'แก้ไข';
-      btnEdit.addEventListener('click', () => openEditTxModal(t));
-      tdAct.appendChild(btnEdit);
-      const btnDel = document.createElement('button');
-      btnDel.type = 'button';
-      btnDel.className = 'text-xs px-2 py-1 rounded border border-rose-200 text-rose-600 hover:bg-rose-50';
-      btnDel.textContent = 'ลบ';
-      btnDel.addEventListener('click', () => deleteTransaction(t));
-      tdAct.appendChild(btnDel);
-      tr.appendChild(tdAct);
-    }
+    const tdAct = document.createElement('td');
+    tdAct.className = 'p-3 text-center whitespace-nowrap';
+    const btnEdit = document.createElement('button');
+    btnEdit.type = 'button';
+    btnEdit.className = 'text-xs px-2 py-1 mr-1 rounded border border-blue-200 text-blue-700 hover:bg-blue-50';
+    btnEdit.textContent = 'แก้ไข';
+    btnEdit.addEventListener('click', () => openEditTxModal(t));
+    tdAct.appendChild(btnEdit);
+    const btnDel = document.createElement('button');
+    btnDel.type = 'button';
+    btnDel.className = 'text-xs px-2 py-1 rounded border border-rose-200 text-rose-600 hover:bg-rose-50';
+    btnDel.textContent = 'ลบ';
+    btnDel.addEventListener('click', () => deleteTransaction(t));
+    tdAct.appendChild(btnDel);
+    tr.appendChild(tdAct);
 
     txBody.appendChild(tr);
   });
@@ -1145,7 +1142,6 @@ function openLoanHistory(loanId, notice) {
       const kb = ymdKey(parseYmd(b.txDate) || { y: 0, m: 0, d: 0 });
       return kb - ka;
     });
-  const adminMode = isAdmin();
   const repayments = txs.filter(t => t.txType === 'REPAYMENT')
     .sort((a, b) => ymdKey(parseYmd(a.txDate) || { y: 0, m: 0, d: 0 }) - ymdKey(parseYmd(b.txDate) || { y: 0, m: 0, d: 0 }));
 
@@ -1208,11 +1204,11 @@ function openLoanHistory(loanId, notice) {
         <td class="p-1.5">${escapeHtml(t.periodMonth ? fmtPeriodTh(t.periodMonth) : '-')}</td>
         <td class="p-1.5 text-right font-semibold">${fmtNum(t.amount)}</td>
         <td class="p-1.5 text-slate-500">${escapeHtml(t.note || '-')}</td>
-        ${adminMode ? `<td class="p-1.5 text-center whitespace-nowrap">
+        <td class="p-1.5 text-center whitespace-nowrap">
           <button type="button" data-edit-tx="${escapeHtml(t.id)}" class="text-[11px] px-1.5 py-0.5 mr-1 rounded border border-blue-200 text-blue-700 hover:bg-blue-50">แก้ไข</button>
           <button type="button" data-del-tx="${escapeHtml(t.id)}" class="text-[11px] px-1.5 py-0.5 rounded border border-rose-200 text-rose-600 hover:bg-rose-50">ลบ</button>
-        </td>` : ''}</tr>`).join('')
-    : `<tr><td colspan="${adminMode ? 6 : 5}" class="p-3 text-center text-slate-400">ยังไม่มีรายการบันทึกรับดอกเบี้ย/คืนเงินต้นของสัญญานี้</td></tr>`;
+        </td></tr>`).join('')
+    : `<tr><td colspan="6" class="p-3 text-center text-slate-400">ยังไม่มีรายการบันทึกรับดอกเบี้ย/คืนเงินต้นของสัญญานี้</td></tr>`;
 
   const th = 'p-1.5 font-medium';
   Swal.fire({
@@ -1274,7 +1270,7 @@ function openLoanHistory(loanId, notice) {
           <div class="font-bold text-slate-800 mb-1">ประวัติการรับดอกเบี้ยและคืนเงินต้น (${txs.length} รายการ)</div>
           <div class="max-h-72 overflow-y-auto border rounded">
             <table class="w-full"><thead class="bg-slate-50 text-slate-600 sticky top-0"><tr>
-              <th class="${th}">วันที่</th><th class="${th}">ประเภท</th><th class="${th}">งวด</th><th class="${th} text-right">ยอดเงิน</th><th class="${th}">หมายเหตุ</th>${adminMode ? `<th class="${th} text-center">จัดการ</th>` : ''}
+              <th class="${th}">วันที่</th><th class="${th}">ประเภท</th><th class="${th}">งวด</th><th class="${th} text-right">ยอดเงิน</th><th class="${th}">หมายเหตุ</th><th class="${th} text-center">จัดการ</th>
             </tr></thead><tbody class="divide-y">${txHtml}</tbody></table>
           </div>
         </div>
@@ -1489,7 +1485,7 @@ async function openAddUserModal() {
           <input id="swalNewDisplayName" class="w-full border rounded-lg px-3 py-2" placeholder="เช่น พี่ปู / พนักงานบัญชี" />
         </div>
         <div>
-          <label class="block text-xs font-medium mb-1">รหัสผ่าน (อย่างน้อย 4 ตัวอักษร)</label>
+          <label class="block text-xs font-medium mb-1">รหัสผ่าน (อย่างน้อย 8 ตัวอักษร)</label>
           <div class="relative">
             <input id="swalNewPassword" type="password" class="w-full border rounded-lg px-3 py-2 pr-14" />
             <button id="btnToggleNewUserPass" type="button" onclick="togglePasswordVisibility('swalNewPassword','btnToggleNewUserPass')"
@@ -1578,7 +1574,7 @@ async function openResetPasswordModal(u) {
   const { value: newPassword } = await Swal.fire({
     title: `ตั้งรหัสผ่านใหม่ให้ ${escapeHtml(u.username)}`,
     input: 'password',
-    inputPlaceholder: 'กรอกรหัสผ่านใหม่ (อย่างน้อย 4 ตัวอักษร)',
+    inputPlaceholder: 'กรอกรหัสผ่านใหม่ (อย่างน้อย 8 ตัวอักษร)',
     showCancelButton: true,
     confirmButtonText: 'บันทึกรหัสผ่าน',
     cancelButtonText: 'ยกเลิก'
@@ -1853,7 +1849,7 @@ document.getElementById('btnChangeMyPass').addEventListener('click', async () =>
           </div>
         </div>
         <div>
-          <label class="block text-xs font-medium mb-1">รหัสผ่านใหม่ (อย่างน้อย 4 ตัวอักษร)</label>
+          <label class="block text-xs font-medium mb-1">รหัสผ่านใหม่ (อย่างน้อย 8 ตัวอักษร)</label>
           <div class="relative">
             <input id="swalMyNewPass" type="password" class="w-full border rounded-lg px-3 py-2 pr-14" />
             <button id="btnToggleMyNewPass" type="button" onclick="togglePasswordVisibility('swalMyNewPass','btnToggleMyNewPass')"

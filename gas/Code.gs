@@ -31,6 +31,9 @@ const ALLOWED_POST_ACTIONS = [
 ];
 const MAX_PAYLOAD_BYTES = 50000;
 const SESSION_TTL_SECONDS = 21600; // 6 ชั่วโมง
+const MIN_PASSWORD_LENGTH = 8;
+const LOGIN_MAX_FAILS = 5;
+const LOGIN_LOCK_SECONDS = 900; // 15 นาที
 
 const LOAN_HEADERS = ['ID', 'ContractName', 'Principal', 'MonthlyRate', 'DueDay', 'StartDate', 'Status', 'DebtorName', 'OwnerUserId'];
 const MAX_BATCH_ITEMS = 120;
@@ -129,6 +132,12 @@ function forbiddenError_(message) {
   return err;
 }
 
+function configError_(message) {
+  const err = new Error(message || 'ยังไม่ได้ตั้งค่าระบบให้ครบถ้วน');
+  err.code = 'ERR_CONFIG';
+  return err;
+}
+
 /**
  * ตรวจสอบสิทธิ์จาก sessionToken (ของผู้ใช้ที่ Login) หรือ Master API Token (สำหรับ Admin Setup)
  */
@@ -146,13 +155,39 @@ function authenticateRequest_(paramsOrBody, cfg) {
     if (session.envTag !== cfg.envTag) {
       throw unauthorizedError_('เซสชันไม่ตรงกับสภาพแวดล้อมที่เลือก กรุณาเข้าสู่ระบบใหม่');
     }
+
+    const ss = openSpreadsheet_(cfg.sheetId);
+    const usersSheet = ss.getSheetByName('Users');
+    if (!usersSheet || usersSheet.getLastRow() <= 1) {
+      cache.remove(`sess_${sessionToken}`);
+      throw unauthorizedError_('ไม่พบบัญชีผู้ใช้งาน กรุณาเข้าสู่ระบบใหม่');
+    }
+    const userRows = usersSheet.getRange(2, 1, usersSheet.getLastRow() - 1, 7).getValues();
+    let liveUser = null;
+    for (let i = 0; i < userRows.length; i++) {
+      if (String(userRows[i][0]) === session.userId) {
+        liveUser = {
+          userId: String(userRows[i][0]),
+          username: String(userRows[i][1]),
+          displayName: String(userRows[i][4] || userRows[i][1]),
+          role: String(userRows[i][5] || 'USER').toUpperCase(),
+          status: String(userRows[i][6] || 'ACTIVE').toUpperCase()
+        };
+        break;
+      }
+    }
+    if (!liveUser || liveUser.status !== 'ACTIVE') {
+      cache.remove(`sess_${sessionToken}`);
+      throw unauthorizedError_('บัญชีผู้ใช้นี้ถูกระงับหรือถูกลบ กรุณาเข้าสู่ระบบใหม่');
+    }
+
     return {
       mode: 'SESSION',
       sessionToken,
-      userId: session.userId,
-      username: session.username,
-      displayName: session.displayName,
-      role: session.role
+      userId: liveUser.userId,
+      username: liveUser.username,
+      displayName: liveUser.displayName,
+      role: liveUser.role
     };
   }
 
@@ -268,7 +303,7 @@ function doPost(e) {
         break;
       case 'updateUser':
         requireAdmin_(auth);
-        result = handleUpdateUser_(cfg.sheetId, payload);
+        result = handleUpdateUser_(cfg.sheetId, auth, payload);
         message = 'อัปเดตข้อมูลผู้ใช้งานเรียบร้อยแล้ว';
         break;
       case 'resetUserPassword':
@@ -306,13 +341,11 @@ function doPost(e) {
         message = `บันทึกรับดอกเบี้ย ${result.count} งวดเรียบร้อยแล้ว`;
         break;
       case 'updateTransaction':
-        requireAdmin_(auth);
         result = handleUpdateTransaction_(cfg.sheetId, cfg.envTag, payload, auth);
         message = 'แก้ไขรายการธุรกรรมและคำนวณดอกเบี้ยใหม่เรียบร้อยแล้ว';
         break;
       case 'deleteTransaction':
-        requireAdmin_(auth);
-        result = handleDeleteTransaction_(cfg.sheetId, cfg.envTag, payload);
+        result = handleDeleteTransaction_(cfg.sheetId, cfg.envTag, payload, auth);
         message = 'ลบรายการธุรกรรมเรียบร้อยแล้ว';
         break;
       case 'initDatabase':
@@ -353,16 +386,15 @@ function ensureUsersSheetWithDefaultAdmin_(ss) {
     usersSheet.getRange(1, 1, 1, USER_HEADERS.length).setFontWeight('bold');
   }
 
-  // ถ้ายังไม่มีผู้ใช้เลย ให้สร้างบัญชี Admin เริ่มต้น (tatiphon) ให้อัตโนมัติ (เก็บเฉพาะค่า Hash)
+  // ถ้ายังไม่มีผู้ใช้เลย ให้สร้างบัญชี Admin เริ่มต้น (tatiphon) จาก Script Property ADMIN_DEFAULT_PASS (ไม่ฝัง Hash ตายตัวในโค้ด)
   if (usersSheet.getLastRow() <= 1) {
-    const customDefaultPass = PropertiesService.getScriptProperties().getProperty('ADMIN_DEFAULT_PASS');
-    const nowStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm:ss');
-    let salt = '9bda1a8f0721';
-    let passHash = '8a074b57d6adbc0f3d5b34e720b737d599a879aaad1d773d8767caa9588dc9a9';
-    if (customDefaultPass) {
-      salt = Utilities.getUuid().slice(0, 12);
-      passHash = hashPassword_(customDefaultPass, salt);
+    const customDefaultPass = String(PropertiesService.getScriptProperties().getProperty('ADMIN_DEFAULT_PASS') || '');
+    if (customDefaultPass.length < MIN_PASSWORD_LENGTH) {
+      throw configError_(`กรุณาตั้งค่า Script Property ADMIN_DEFAULT_PASS (อย่างน้อย ${MIN_PASSWORD_LENGTH} ตัวอักษร) เพื่อสร้างบัญชี Admin เริ่มต้น`);
     }
+    const nowStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm:ss');
+    const salt = Utilities.getUuid().slice(0, 12);
+    const passHash = hashPassword_(customDefaultPass, salt);
     usersSheet.appendRow([
       'USR-001',
       'tatiphon',
@@ -383,6 +415,17 @@ function handleLogin_(sheetId, envTag, payload) {
   if (!username || !password) {
     throw validationError_('กรุณากรอกชื่อผู้ใช้และรหัสผ่าน');
   }
+
+  const cache = CacheService.getScriptCache();
+  const failKey = `login_fail_${envTag}_${username}`;
+  const failCount = Number(cache.get(failKey) || 0);
+  if (failCount >= LOGIN_MAX_FAILS) {
+    throw unauthorizedError_('ลองเข้าสู่ระบบผิดเกินกำหนด กรุณารอ 15 นาทีแล้วลองใหม่อีกครั้ง');
+  }
+
+  const recordFail_ = () => {
+    cache.put(failKey, String(failCount + 1), LOGIN_LOCK_SECONDS);
+  };
 
   const ss = openSpreadsheet_(sheetId);
   const usersSheet = ensureUsersSheetWithDefaultAdmin_(ss);
@@ -406,6 +449,7 @@ function handleLogin_(sheetId, envTag, payload) {
   }
 
   if (!matched) {
+    recordFail_();
     throw unauthorizedError_('ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง');
   }
   if (matched.status !== 'ACTIVE') {
@@ -414,8 +458,11 @@ function handleLogin_(sheetId, envTag, payload) {
 
   const computedHash = hashPassword_(password, matched.salt);
   if (computedHash !== matched.passwordHash) {
+    recordFail_();
     throw unauthorizedError_('ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง');
   }
+
+  cache.remove(failKey);
 
   const sessionToken = 'SESS-' + Utilities.getUuid().replace(/-/g, '');
   const sessionData = {
@@ -425,7 +472,7 @@ function handleLogin_(sheetId, envTag, payload) {
     role: matched.role,
     envTag
   };
-  CacheService.getScriptCache().put(`sess_${sessionToken}`, JSON.stringify(sessionData), SESSION_TTL_SECONDS);
+  cache.put(`sess_${sessionToken}`, JSON.stringify(sessionData), SESSION_TTL_SECONDS);
 
   return {
     sessionToken,
@@ -466,8 +513,8 @@ function handleAddUser_(sheetId, payload) {
   if (!username || !/^[a-z0-9_.-]{3,32}$/.test(username)) {
     throw validationError_('Username ต้องเป็นภาษาอังกฤษ/ตัวเลข 3-32 ตัวอักษร');
   }
-  if (password.length < 4) {
-    throw validationError_('รหัสผ่านต้องมีอย่างน้อย 4 ตัวอักษร');
+  if (password.length < MIN_PASSWORD_LENGTH) {
+    throw validationError_(`รหัสผ่านต้องมีอย่างน้อย ${MIN_PASSWORD_LENGTH} ตัวอักษร`);
   }
   if (!['ADMIN', 'USER'].includes(role)) {
     throw validationError_('สิทธิ์ต้องเป็น ADMIN หรือ USER เท่านั้น');
@@ -490,7 +537,7 @@ function handleAddUser_(sheetId, payload) {
   return { id, username, displayName, role };
 }
 
-function handleUpdateUser_(sheetId, payload) {
+function handleUpdateUser_(sheetId, auth, payload) {
   const userId = String(payload.userId || '').trim();
   const displayName = sanitizeCell_(payload.displayName, 80);
   const role = String(payload.role || 'USER').toUpperCase();
@@ -500,11 +547,27 @@ function handleUpdateUser_(sheetId, payload) {
   if (!['ADMIN', 'USER'].includes(role)) throw validationError_('Role ไม่ถูกต้อง');
   if (!['ACTIVE', 'DISABLED'].includes(status)) throw validationError_('Status ไม่ถูกต้อง');
 
+  if (auth && auth.userId === userId && (role !== 'ADMIN' || status !== 'ACTIVE')) {
+    throw validationError_('ไม่สามารถลดสิทธิ์หรือระงับบัญชีของตัวเองที่กำลังใช้งานอยู่ได้');
+  }
+
   const ss = openSpreadsheet_(sheetId);
   const usersSheet = ensureUsersSheetWithDefaultAdmin_(ss);
   const rows = usersSheet.getDataRange().getValues();
+  let activeAdminCount = 0;
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][5] || '').toUpperCase() === 'ADMIN' && String(rows[i][6] || '').toUpperCase() === 'ACTIVE') {
+      activeAdminCount++;
+    }
+  }
+
   for (let i = 1; i < rows.length; i++) {
     if (String(rows[i][0]) === userId) {
+      const wasActiveAdmin = String(rows[i][5] || '').toUpperCase() === 'ADMIN' && String(rows[i][6] || '').toUpperCase() === 'ACTIVE';
+      const willBeActiveAdmin = role === 'ADMIN' && status === 'ACTIVE';
+      if (wasActiveAdmin && !willBeActiveAdmin && activeAdminCount <= 1) {
+        throw validationError_('ไม่สามารถลดสิทธิ์หรือระงับผู้ดูแลระบบคนสุดท้ายของระบบได้');
+      }
       usersSheet.getRange(i + 1, 5, 1, 3).setValues([[displayName, role, status]]);
       return { id: userId, displayName, role, status };
     }
@@ -515,8 +578,8 @@ function handleUpdateUser_(sheetId, payload) {
 function handleResetUserPassword_(sheetId, payload) {
   const userId = String(payload.userId || '').trim();
   const newPassword = String(payload.newPassword || '');
-  if (!userId || newPassword.length < 4) {
-    throw validationError_('รหัสผ่านใหม่ต้องมีอย่างน้อย 4 ตัวอักษร');
+  if (!userId || newPassword.length < MIN_PASSWORD_LENGTH) {
+    throw validationError_(`รหัสผ่านใหม่ต้องมีอย่างน้อย ${MIN_PASSWORD_LENGTH} ตัวอักษร`);
   }
 
   const ss = openSpreadsheet_(sheetId);
@@ -538,8 +601,8 @@ function handleChangeMyPassword_(sheetId, auth, payload) {
   }
   const oldPassword = String(payload.oldPassword || '');
   const newPassword = String(payload.newPassword || '');
-  if (!oldPassword || newPassword.length < 4) {
-    throw validationError_('กรุณากรอกรหัสผ่านเดิม และรหัสผ่านใหม่อย่างน้อย 4 ตัวอักษร');
+  if (!oldPassword || newPassword.length < MIN_PASSWORD_LENGTH) {
+    throw validationError_(`กรุณากรอกรหัสผ่านเดิม และรหัสผ่านใหม่อย่างน้อย ${MIN_PASSWORD_LENGTH} ตัวอักษร`);
   }
 
   const ss = openSpreadsheet_(sheetId);
@@ -568,10 +631,34 @@ function handleDeleteUser_(sheetId, auth, payload) {
   }
 
   const ss = openSpreadsheet_(sheetId);
+  const loansSheet = ss.getSheetByName('Loans');
+  if (loansSheet && loansSheet.getLastRow() > 1) {
+    const loanRows = loansSheet.getDataRange().getValues();
+    let ownedCount = 0;
+    for (let i = 1; i < loanRows.length; i++) {
+      if (String(loanRows[i][8] || '').trim() === userId) {
+        ownedCount++;
+      }
+    }
+    if (ownedCount > 0) {
+      throw validationError_(`ไม่สามารถลบผู้ใช้ได้ เนื่องจากยังมีสัญญาในความดูแล ${ownedCount} รายการ กรุณาโอนสัญญาให้ผู้ใช้อื่นก่อน`);
+    }
+  }
+
   const usersSheet = ensureUsersSheetWithDefaultAdmin_(ss);
   const rows = usersSheet.getDataRange().getValues();
+  let activeAdminCount = 0;
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][5] || '').toUpperCase() === 'ADMIN' && String(rows[i][6] || '').toUpperCase() === 'ACTIVE') {
+      activeAdminCount++;
+    }
+  }
   for (let i = rows.length - 1; i >= 1; i--) {
     if (String(rows[i][0]) === userId) {
+      const wasActiveAdmin = String(rows[i][5] || '').toUpperCase() === 'ADMIN' && String(rows[i][6] || '').toUpperCase() === 'ACTIVE';
+      if (wasActiveAdmin && activeAdminCount <= 1) {
+        throw validationError_('ไม่สามารถลบผู้ดูแลระบบคนสุดท้ายของระบบได้');
+      }
       usersSheet.deleteRow(i + 1);
       return { id: userId };
     }
@@ -1271,6 +1358,10 @@ function handleUpdateTransaction_(sheetId, envTag, payload, auth) {
       const loanId = String(rows[i][2]);
       const loan = findLoanRow_(loansSheet, loanId);
       if (!loan) throw notFoundError_('ไม่พบสัญญาเงินกู้ของรายการนี้');
+      const isAdminUser = auth && auth.role === 'ADMIN';
+      if (!isAdminUser && loan.ownerUserId !== auth.userId) {
+        throw forbiddenError_('คุณไม่มีสิทธิ์แก้ไขรายการของสัญญานี้');
+      }
 
       if (v.txType === 'REPAYMENT') {
         const others = sumRepaymentsExcluding_(rows, envTag, loanId, txId);
@@ -1305,18 +1396,26 @@ function handleUpdateTransaction_(sheetId, envTag, payload, auth) {
   throw notFoundError_('ไม่พบรายการธุรกรรมที่ต้องการแก้ไข');
 }
 
-function handleDeleteTransaction_(sheetId, envTag, payload) {
+function handleDeleteTransaction_(sheetId, envTag, payload, auth) {
   const txId = String(payload.txId || '').trim();
   if (!txId) throw validationError_('กรุณาระบุรหัสรายการ');
 
   const ss = openSpreadsheet_(sheetId);
+  const loansSheet = ss.getSheetByName('Loans');
   const txSheet = ss.getSheetByName('Transactions');
   if (!txSheet) throw notFoundError_('ไม่พบแท็บ Transactions');
 
+  const isAdminUser = auth && auth.role === 'ADMIN';
   const rows = txSheet.getDataRange().getValues();
   for (let i = rows.length - 1; i >= 1; i--) {
     if (String(rows[i][0]) === txId && String(rows[i][1]).toUpperCase() === envTag) {
       const loanId = String(rows[i][2]);
+      if (!isAdminUser) {
+        const loan = loansSheet ? findLoanRow_(loansSheet, loanId) : null;
+        if (!loan || loan.ownerUserId !== auth.userId) {
+          throw forbiddenError_('คุณไม่มีสิทธิ์ลบรายการของสัญญานี้');
+        }
+      }
       const wasRepayment = String(rows[i][3]).toUpperCase() === 'REPAYMENT';
       txSheet.deleteRow(i + 1);
       if (wasRepayment) syncLoanStatus_(ss, envTag, loanId);

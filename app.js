@@ -337,7 +337,6 @@ async function callAPI(action, payload = {}, options = {}) {
         action,
         env,
         ...(sessionToken ? { sessionToken } : {}),
-        ...(masterToken ? { token: masterToken } : {}),
         ...payload
       });
       res = await fetch(`${url}?${qs.toString()}`, { method: 'GET', signal: controller.signal });
@@ -521,8 +520,120 @@ function renderDueAlerts() {
 
 function renderLoanTable() {
   const statusFilter = document.getElementById('filterLoanStatus').value;
-  const loans = appState.loans.filter(l => statusFilter === 'ALL' || l.status === statusFilter);
+  const searchEl = document.getElementById('filterLoanSearch');
+  const sortEl = document.getElementById('sortLoanBy');
+  const search = searchEl ? searchEl.value.trim().toLowerCase() : '';
+  const sortBy = sortEl ? sortEl.value : 'DEFAULT';
   const adminMode = isAdmin();
+
+  let loans = appState.loans.filter(l => {
+    if (statusFilter !== 'ALL' && l.status !== statusFilter) return false;
+    if (search) {
+      const hay = `${l.id} ${l.contractName} ${l.debtorName || ''} ${l.ownerDisplayName || ''}`.toLowerCase();
+      if (!hay.includes(search)) return false;
+    }
+    return true;
+  });
+
+  if (sortBy === 'BALANCE_DESC') {
+    loans = [...loans].sort((a, b) => (b.balance || 0) - (a.balance || 0));
+  } else if (sortBy === 'OUTSTANDING_DESC') {
+    loans = [...loans].sort((a, b) => (b.interestOutstanding || 0) - (a.interestOutstanding || 0));
+  } else if (sortBy === 'DUE_ASC') {
+    loans = [...loans].sort((a, b) => (a.dueDay || 99) - (b.dueDay || 99));
+  } else if (sortBy === 'START_DESC') {
+    loans = [...loans].sort((a, b) => ymdKey(parseYmd(b.startDate) || { y: 0, m: 0, d: 0 }) - ymdKey(parseYmd(a.startDate) || { y: 0, m: 0, d: 0 }));
+  }
+
+  const countBadge = document.getElementById('loanCountBadge');
+  if (countBadge) countBadge.textContent = `${loans.length} สัญญา`;
+
+  const cardList = document.getElementById('loanCardList');
+  if (cardList) {
+    cardList.innerHTML = '';
+    if (loans.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'p-6 text-center text-sm text-slate-400';
+      empty.textContent = 'ไม่พบข้อมูลสัญญา';
+      cardList.appendChild(empty);
+    } else {
+      loans.forEach(item => {
+        const isClosed = item.status === 'CLOSED';
+        const card = document.createElement('div');
+        card.className = 'p-4 space-y-2.5';
+
+        const top = document.createElement('div');
+        top.className = 'flex items-start justify-between gap-2';
+        const left = document.createElement('div');
+        left.className = 'min-w-0';
+        const idEl = document.createElement('div');
+        idEl.className = 'font-mono text-[11px] text-slate-500';
+        idEl.textContent = item.id;
+        const nameEl = document.createElement('div');
+        nameEl.className = 'font-semibold text-sm text-slate-900 break-words';
+        nameEl.textContent = item.contractName;
+        left.append(idEl, nameEl);
+        if (item.debtorName) {
+          const d = document.createElement('div');
+          d.className = 'text-xs text-slate-500';
+          d.textContent = `ลูกหนี้: ${item.debtorName}`;
+          left.appendChild(d);
+        }
+        if (adminMode && item.ownerDisplayName) {
+          const o = document.createElement('div');
+          o.className = 'text-[11px] text-indigo-600';
+          o.textContent = `เจ้าของ: ${item.ownerDisplayName}`;
+          left.appendChild(o);
+        }
+        const badge = document.createElement('span');
+        badge.className = `shrink-0 whitespace-nowrap px-2 py-0.5 rounded-full text-[11px] font-medium ${isClosed ? 'bg-slate-200 text-slate-700' : 'bg-emerald-100 text-emerald-800'}`;
+        badge.textContent = isClosed ? 'ปิดยอดแล้ว' : 'กำลังดำเนินการ';
+        top.append(left, badge);
+
+        const stats = document.createElement('div');
+        stats.className = 'grid grid-cols-2 gap-2 text-xs bg-slate-50 rounded-lg p-2.5';
+        const addStat = (label, value, cls = 'text-slate-900') => {
+          const box = document.createElement('div');
+          const l = document.createElement('div');
+          l.className = 'text-[11px] text-slate-500';
+          l.textContent = label;
+          const v = document.createElement('div');
+          v.className = `font-semibold ${cls}`;
+          v.textContent = value;
+          box.append(l, v);
+          stats.appendChild(box);
+        };
+        addStat('เงินต้นคงเหลือ', `${fmtNum(item.balance)} บ.`, 'text-blue-700');
+        addStat('ดอกเบี้ย/เดือน', `${fmtNum(item.currentMonthlyInterest)} บ.`, 'text-emerald-700');
+        addStat(`ดอกเบี้ยสะสม (${item.installmentCount} งวด)`, `${fmtNum(item.interestAccrued)} บ.`, 'text-indigo-700');
+        addStat('รับแล้ว / ค้างรับ', `${fmtNum(item.interestReceived)} / ${fmtNum(item.interestOutstanding)}`, item.interestOutstanding > 0.005 ? 'text-rose-600' : 'text-slate-700');
+
+        const dueRow = document.createElement('div');
+        dueRow.className = 'text-[11px] text-slate-500';
+        dueRow.textContent = `ครบกำหนดทุกวันที่ ${item.dueDay} · เริ่มสัญญา ${fmtDateTh(item.startDate)}`;
+
+        const acts = document.createElement('div');
+        acts.className = 'grid grid-cols-4 gap-1.5 pt-0.5';
+        const mkBtn = (label, cls, fn) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = `text-xs py-1.5 rounded-lg border font-medium ${cls}`;
+          b.textContent = label;
+          b.addEventListener('click', fn);
+          return b;
+        };
+        acts.append(
+          mkBtn('ประวัติ', 'border-blue-200 text-blue-700 bg-blue-50/50', () => openLoanHistory(item.id)),
+          mkBtn('แก้ไข', 'border-slate-300 text-slate-700', () => openEditLoanModal(item)),
+          mkBtn(isClosed ? 'เปิดใหม่' : 'ปิดยอด', 'border-slate-300 text-slate-700', () => toggleStatus(item.id, isClosed ? 'ACTIVE' : 'CLOSED')),
+          mkBtn('ลบ', 'border-rose-200 text-rose-600 bg-rose-50/50', () => deleteLoan(item))
+        );
+
+        card.append(top, stats, dueRow, acts);
+        cardList.appendChild(card);
+      });
+    }
+  }
 
   const loanBody = document.getElementById('loanTableBody');
   loanBody.innerHTML = '';
@@ -1006,10 +1117,103 @@ function renderAll(data) {
   }
 
   renderDueAlerts();
+  renderMonthlyChart();
   renderLoanTable();
   renderTransactionTable();
   renderAdminPanel();
   suggestTxAmount();
+}
+
+let monthlyChartInstance = null;
+
+function renderMonthlyChart() {
+  const canvas = document.getElementById('monthlyChart');
+  if (!canvas || typeof Chart === 'undefined') return;
+
+  const rangeEl = document.getElementById('chartRange');
+  const rangeVal = rangeEl ? rangeEl.value : '6';
+
+  const bucket = new Map();
+  const ensure = p => {
+    if (!p) return null;
+    if (!bucket.has(p)) bucket.set(p, { scheduled: 0, interest: 0, repayment: 0 });
+    return bucket.get(p);
+  };
+
+  appState.loans.forEach(loan => {
+    (loan.schedule || []).forEach(inst => {
+      const b = ensure(inst.period);
+      if (b) b.scheduled += Number(inst.interest || 0);
+    });
+  });
+
+  appState.transactions.forEach(tx => {
+    const p = tx.periodMonth || periodFromDate(tx.txDate);
+    const b = ensure(p);
+    if (!b) return;
+    if (tx.txType === 'REPAYMENT') b.repayment += Number(tx.amount || 0);
+    else b.interest += Number(tx.amount || 0);
+  });
+
+  let periods = [...bucket.keys()].sort();
+  if (rangeVal !== 'ALL') {
+    const n = Number(rangeVal) || 6;
+    periods = periods.slice(-n);
+  }
+
+  const labels = periods.map(p => fmtPeriodTh(p));
+  const scheduledData = periods.map(p => Math.round(bucket.get(p).scheduled * 100) / 100);
+  const interestData = periods.map(p => Math.round(bucket.get(p).interest * 100) / 100);
+  const repaymentData = periods.map(p => Math.round(bucket.get(p).repayment * 100) / 100);
+
+  if (monthlyChartInstance) {
+    monthlyChartInstance.destroy();
+    monthlyChartInstance = null;
+  }
+
+  monthlyChartInstance = new Chart(canvas, {
+    type: 'bar',
+    data: {
+      labels: labels.length ? labels : ['ยังไม่มีข้อมูล'],
+      datasets: [
+        {
+          label: 'ดอกเบี้ยตามสัญญา',
+          data: labels.length ? scheduledData : [0],
+          backgroundColor: 'rgba(99, 102, 241, 0.75)',
+          borderRadius: 4
+        },
+        {
+          label: 'ดอกเบี้ยรับจริง',
+          data: labels.length ? interestData : [0],
+          backgroundColor: 'rgba(16, 185, 129, 0.8)',
+          borderRadius: 4
+        },
+        {
+          label: 'เงินต้นรับคืน',
+          data: labels.length ? repaymentData : [0],
+          backgroundColor: 'rgba(59, 130, 246, 0.8)',
+          borderRadius: 4
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } },
+        tooltip: {
+          callbacks: {
+            label: ctx => `${ctx.dataset.label}: ${fmtNum(ctx.parsed.y)} บาท`
+          }
+        }
+      },
+      scales: {
+        x: { grid: { display: false }, ticks: { font: { size: 11 } } },
+        y: { beginAtZero: true, ticks: { font: { size: 11 }, callback: v => fmtNum(v) } }
+      }
+    }
+  });
 }
 
 function setDashboardLoading(loading) {
@@ -1219,7 +1423,10 @@ function openLoanHistory(loanId, notice) {
     html: `
       <div class="text-left text-xs space-y-4">
         ${notice ? `<div class="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded px-3 py-2">${escapeHtml(notice)}</div>` : ''}
-        <div class="text-slate-500">${escapeHtml(loan.id)} ·${loan.debtorName ? ' ลูกหนี้: ' + escapeHtml(loan.debtorName) + ' ·' : ''} เริ่มสัญญา ${escapeHtml(fmtDateTh(loan.startDate))} · ครบกำหนดทุกวันที่ ${loan.dueDay} · ดอกเบี้ย ${(loan.monthlyRate * 100).toFixed(2)}%/เดือน · ${loan.status === 'CLOSED' ? 'ปิดยอดแล้ว' : 'กำลังดำเนินการ'}</div>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="text-slate-500">${escapeHtml(loan.id)} ·${loan.debtorName ? ' ลูกหนี้: ' + escapeHtml(loan.debtorName) + ' ·' : ''} เริ่มสัญญา ${escapeHtml(fmtDateTh(loan.startDate))} · ครบกำหนดทุกวันที่ ${loan.dueDay} · ดอกเบี้ย ${(loan.monthlyRate * 100).toFixed(2)}%/เดือน · ${loan.status === 'CLOSED' ? 'ปิดยอดแล้ว' : 'กำลังดำเนินการ'}</div>
+          <button id="btnPrintLoan" type="button" class="shrink-0 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-medium">พิมพ์ / บันทึก PDF</button>
+        </div>
         <div class="grid grid-cols-2 md:grid-cols-4 gap-2">
           ${stat('เงินต้นเริ่มต้น', fmtNum(loan.principal))}
           ${stat('คืนเงินต้นแล้ว', fmtNum(loan.repaid), 'text-blue-700')}
@@ -1276,6 +1483,8 @@ function openLoanHistory(loanId, notice) {
         </div>
       </div>`,
     didOpen: (popup) => {
+      const btnPrint = popup.querySelector('#btnPrintLoan');
+      if (btnPrint) btnPrint.addEventListener('click', () => printLoanStatement(loan, txs));
       const rows = [...popup.querySelectorAll('.bulk-chk')];
       const btn = popup.querySelector('#btnBulkSave');
       const msg = popup.querySelector('#bulkMsg');
@@ -1380,6 +1589,75 @@ function openLoanHistory(loanId, notice) {
       });
     }
   });
+}
+
+function printLoanStatement(loan, txs) {
+  const win = window.open('', '_blank', 'width=900,height=700');
+  if (!win) {
+    Swal.fire({ icon: 'warning', title: 'ไม่สามารถเปิดหน้าพิมพ์ได้', text: 'กรุณาอนุญาต Pop-up สำหรับเว็บไซต์นี้ แล้วลองใหม่อีกครั้ง' });
+    return;
+  }
+  const statusLabel = loan.status === 'CLOSED' ? 'ปิดยอดแล้ว' : 'กำลังดำเนินการ';
+  const schedRows = (loan.schedule || []).map(x => `
+    <tr>
+      <td>${escapeHtml(fmtPeriodTh(x.period))}</td>
+      <td>${escapeHtml(fmtDateTh(x.dueDate))}</td>
+      <td class="num">${fmtNum(x.principalBase)}</td>
+      <td class="num">${fmtNum(x.interest)}</td>
+      <td class="num">${fmtNum(x.received)}</td>
+      <td class="ctr">${x.status === 'PAID' ? 'รับแล้ว' : x.status === 'PARTIAL' ? 'รับบางส่วน' : x.status === 'OVERDUE' ? 'ค้างรับ' : 'ยังไม่ถึงกำหนด'}</td>
+    </tr>`).join('') || '<tr><td colspan="6" class="ctr muted">ไม่มีงวดดอกเบี้ย</td></tr>';
+
+  const txRows = (txs || []).map(t => `
+    <tr>
+      <td>${escapeHtml(fmtDateTh(t.txDate))}</td>
+      <td>${t.txType === 'REPAYMENT' ? 'คืนเงินต้น' : 'รับดอกเบี้ย'}</td>
+      <td>${escapeHtml(t.periodMonth ? fmtPeriodTh(t.periodMonth) : '-')}</td>
+      <td class="num">${fmtNum(t.amount)}</td>
+      <td>${escapeHtml(t.note || '-')}</td>
+    </tr>`).join('') || '<tr><td colspan="5" class="ctr muted">ไม่มีรายการบันทึก</td></tr>';
+
+  const printedAt = new Date().toLocaleString('th-TH');
+  win.document.write(`<!DOCTYPE html>
+<html lang="th"><head><meta charset="UTF-8"><title>ใบสรุปสัญญา ${escapeHtml(loan.id)}</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Tahoma, sans-serif; color: #1e293b; margin: 24px; font-size: 12px; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  h2 { font-size: 13px; margin: 18px 0 6px; border-bottom: 1px solid #cbd5e1; padding-bottom: 4px; }
+  .meta { color: #64748b; font-size: 11px; margin-bottom: 14px; }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
+  .box { border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px; }
+  .box .lbl { font-size: 10px; color: #64748b; }
+  .box .val { font-size: 14px; font-weight: 700; margin-top: 2px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+  th, td { border: 1px solid #e2e8f0; padding: 5px 7px; text-align: left; }
+  th { background: #f8fafc; font-weight: 600; font-size: 11px; }
+  .num { text-align: right; white-space: nowrap; }
+  .ctr { text-align: center; }
+  .muted { color: #94a3b8; }
+  .actions { margin-bottom: 14px; }
+  @media print { .actions { display: none; } body { margin: 10px; } }
+</style></head><body>
+  <div class="actions"><button onclick="window.print()">พิมพ์ / บันทึกเป็น PDF</button> <button onclick="window.close()">ปิด</button></div>
+  <h1>ใบสรุปยอดสัญญาเงินกู้: ${escapeHtml(loan.contractName)}</h1>
+  <div class="meta">รหัส: ${escapeHtml(loan.id)}${loan.debtorName ? ' · ลูกหนี้: ' + escapeHtml(loan.debtorName) : ''} · เริ่มสัญญา: ${escapeHtml(fmtDateTh(loan.startDate))} · ครบกำหนดทุกวันที่ ${loan.dueDay} · อัตราดอกเบี้ย: ${(loan.monthlyRate * 100).toFixed(2)}%/เดือน · สถานะ: ${statusLabel} · พิมพ์เมื่อ: ${escapeHtml(printedAt)}</div>
+  <div class="grid">
+    <div class="box"><div class="lbl">เงินต้นเริ่มต้น</div><div class="val">${fmtNum(loan.principal)}</div></div>
+    <div class="box"><div class="lbl">คืนเงินต้นแล้ว</div><div class="val">${fmtNum(loan.repaid)}</div></div>
+    <div class="box"><div class="lbl">เงินต้นคงเหลือ</div><div class="val">${fmtNum(loan.balance)}</div></div>
+    <div class="box"><div class="lbl">ดอกเบี้ย/เดือน (ปัจจุบัน)</div><div class="val">${fmtNum(loan.currentMonthlyInterest)}</div></div>
+    <div class="box"><div class="lbl">ดอกเบี้ยตามสัญญาสะสม</div><div class="val">${fmtNum(loan.interestAccrued)}</div></div>
+    <div class="box"><div class="lbl">ดอกเบี้ยรับจริง</div><div class="val">${fmtNum(loan.interestReceived)}</div></div>
+    <div class="box"><div class="lbl">ดอกเบี้ยค้างรับ</div><div class="val">${fmtNum(loan.interestOutstanding)}</div></div>
+    <div class="box"><div class="lbl">จำนวนงวด</div><div class="val">${loan.installmentCount}</div></div>
+  </div>
+  <h2>ตารางงวดดอกเบี้ย</h2>
+  <table><thead><tr><th>งวด</th><th>ครบกำหนด</th><th class="num">เงินต้นฐานคิด</th><th class="num">ดอกเบี้ย</th><th class="num">รับแล้ว</th><th class="ctr">สถานะ</th></tr></thead><tbody>${schedRows}</tbody></table>
+  <h2>ประวัติการรับดอกเบี้ยและคืนเงินต้น</h2>
+  <table><thead><tr><th>วันที่</th><th>ประเภท</th><th>งวด</th><th class="num">ยอดเงิน</th><th>หมายเหตุ</th></tr></thead><tbody>${txRows}</tbody></table>
+</body></html>`);
+  win.document.close();
+  win.focus();
 }
 
 async function openEditTxModal(tx) {
@@ -1925,6 +2203,13 @@ document.getElementById('btnClearTxFilter').addEventListener('click', () => {
 });
 
 document.getElementById('filterLoanStatus').addEventListener('change', renderLoanTable);
+const filterLoanSearchEl = document.getElementById('filterLoanSearch');
+if (filterLoanSearchEl) filterLoanSearchEl.addEventListener('input', renderLoanTable);
+const sortLoanByEl = document.getElementById('sortLoanBy');
+if (sortLoanByEl) sortLoanByEl.addEventListener('change', renderLoanTable);
+const chartRangeEl = document.getElementById('chartRange');
+if (chartRangeEl) chartRangeEl.addEventListener('change', renderMonthlyChart);
+
 document.getElementById('filterTxLoan').addEventListener('change', () => { appState.txPage = 1; renderTransactionTable(); });
 document.getElementById('syncFilterLoan').addEventListener('change', (e) => {
   appState.txPage = 1;
@@ -1938,21 +2223,77 @@ document.getElementById('txPageSize').addEventListener('change', () => { appStat
 document.getElementById('btnInitSchema').addEventListener('click', () => initDatabase(false));
 document.getElementById('btnSeedDemo').addEventListener('click', () => initDatabase(true));
 
-document.getElementById('btnExportLoans').addEventListener('click', () => {
+function exportLoansCsv() {
   downloadCsv(
     `loans_${getActiveEnv()}_${todayStr}.csv`,
     ['ID', 'ContractName', 'DebtorName', 'Principal', 'MonthlyRate', 'DueDay', 'StartDate', 'Repaid', 'Balance', 'MonthlyInterest', 'InterestAccrued', 'InterestReceived', 'InterestOutstanding', 'InstallmentCount', 'Status'],
     appState.loans.map(l => [l.id, l.contractName, l.debtorName, l.principal, l.monthlyRate, l.dueDay, l.startDate, l.repaid, l.balance, l.currentMonthlyInterest, l.interestAccrued, l.interestReceived, l.interestOutstanding, l.installmentCount, l.status])
   );
-});
+}
 
-document.getElementById('btnExportTxs').addEventListener('click', () => {
+function exportTxsCsv() {
   downloadCsv(
     `transactions_${getActiveEnv()}_${todayStr}.csv`,
     ['ID', 'LoanID', 'TxType', 'TxDate', 'PeriodMonth', 'Amount', 'Note'],
     appState.transactions.map(t => [t.id, t.loanId, t.txType, t.txDate, t.periodMonth, t.amount, t.note])
   );
-});
+}
+
+document.getElementById('btnExportLoans').addEventListener('click', exportLoansCsv);
+document.getElementById('btnExportTxs').addEventListener('click', exportTxsCsv);
+const btnUserExportLoans = document.getElementById('btnUserExportLoans');
+if (btnUserExportLoans) btnUserExportLoans.addEventListener('click', exportLoansCsv);
+const btnUserExportTxs = document.getElementById('btnUserExportTxs');
+if (btnUserExportTxs) btnUserExportTxs.addEventListener('click', exportTxsCsv);
+
+async function loadAuditLogs() {
+  if (!isAdmin()) return;
+  const tbody = document.getElementById('auditLogTableBody');
+  const btn = document.getElementById('btnLoadAuditLogs');
+  if (!tbody) return;
+  if (btn) { btn.disabled = true; btn.textContent = 'กำลังโหลด...'; }
+  try {
+    const res = await callAPI('getAuditLogs', {}, { method: 'GET' });
+    const logs = (res.data && res.data.logs) || [];
+    tbody.innerHTML = '';
+    if (!logs.length) {
+      tbody.innerHTML = '<tr><td colspan="6" class="p-6 text-center text-slate-400">ยังไม่มีประวัติการใช้งาน</td></tr>';
+      return;
+    }
+    logs.forEach(log => {
+      const tr = document.createElement('tr');
+      const cells = [
+        { text: log.timestamp, cls: 'p-3 whitespace-nowrap font-mono text-[11px] text-slate-600' },
+        { text: log.username || log.userId, cls: 'p-3 whitespace-nowrap font-medium' },
+        { text: log.role, cls: 'p-3 whitespace-nowrap text-slate-500' },
+        { text: log.action, cls: 'p-3 whitespace-nowrap font-mono text-indigo-700' },
+        { text: log.targetId || '-', cls: 'p-3 whitespace-nowrap font-mono text-slate-600' },
+        { text: log.detail || '-', cls: 'p-3 text-slate-700 min-w-[200px]' }
+      ];
+      cells.forEach(c => {
+        const td = document.createElement('td');
+        td.className = c.cls;
+        td.textContent = c.text;
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
+  } catch (err) {
+    tbody.innerHTML = '';
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 6;
+    td.className = 'p-6 text-center text-rose-600';
+    td.textContent = `โหลดประวัติไม่สำเร็จ: ${err.message}`;
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'โหลดประวัติล่าสุด'; }
+  }
+}
+
+const btnLoadAuditLogs = document.getElementById('btnLoadAuditLogs');
+if (btnLoadAuditLogs) btnLoadAuditLogs.addEventListener('click', loadAuditLogs);
 
 document.getElementById('txForm').addEventListener('submit', async (e) => {
   e.preventDefault();

@@ -6,6 +6,7 @@
   <title>ระบบจัดการสัญญาเงินกู้และดอกเบี้ยรับ</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
   <style>
     html, body {
       overflow-x: hidden;
@@ -156,6 +157,24 @@
         </div>
       </div>
 
+      <!-- กราฟสรุปรายเดือน -->
+      <div class="bg-white rounded-xl shadow p-4 sm:p-5 space-y-3 min-w-0">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm sm:text-base font-bold text-slate-900">กราฟสรุปรายเดือน</h2>
+            <p class="text-xs text-slate-500">เปรียบเทียบดอกเบี้ยตามสัญญา ดอกเบี้ยรับจริง และเงินต้นรับคืน</p>
+          </div>
+          <select id="chartRange" class="border rounded-lg px-2.5 py-1.5 text-xs bg-slate-50">
+            <option value="6" selected>6 เดือนล่าสุด</option>
+            <option value="12">12 เดือนล่าสุด</option>
+            <option value="ALL">ทั้งหมด</option>
+          </select>
+        </div>
+        <div class="relative w-full h-56 sm:h-64">
+          <canvas id="monthlyChart"></canvas>
+        </div>
+      </div>
+
       <!-- แจ้งเตือนรายการครบกำหนดชำระเดือนนี้ -->
       <div id="dueAlertBox" class="hidden bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-2">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -257,17 +276,40 @@
 
       <!-- ตารางสรุปสัญญา -->
       <div class="bg-white rounded-xl shadow overflow-hidden min-w-0">
-        <div class="p-4 border-b flex flex-wrap items-center justify-between gap-2">
-          <div class="font-bold text-slate-900">ตารางสรุปสัญญาเงินกู้</div>
-          <div class="flex items-center gap-2 text-xs">
-            <select id="filterLoanStatus" class="border rounded-lg px-2.5 py-1.5 bg-slate-50">
+        <div class="p-4 border-b flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="font-bold text-slate-900">ตารางสรุปสัญญาเงินกู้</div>
+            <span id="loanCountBadge" class="text-xs text-slate-500"></span>
+          </div>
+          <div class="w-full lg:w-auto grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 text-xs">
+            <input id="filterLoanSearch" type="text" placeholder="ค้นหารหัส / สัญญา / ลูกหนี้..."
+                   class="col-span-2 sm:w-48 min-w-0 border rounded-lg px-2.5 py-1.5" />
+            <select id="filterLoanStatus" class="w-full sm:w-auto border rounded-lg px-2.5 py-1.5 bg-slate-50">
               <option value="ALL">ทุกสถานะ</option>
               <option value="ACTIVE">กำลังดำเนินการ</option>
               <option value="CLOSED">ปิดยอดแล้ว</option>
             </select>
+            <select id="sortLoanBy" class="w-full sm:w-auto border rounded-lg px-2.5 py-1.5 bg-slate-50">
+              <option value="DEFAULT">เรียงตามค่าเริ่มต้น</option>
+              <option value="BALANCE_DESC">เงินต้นคงเหลือ มาก→น้อย</option>
+              <option value="OUTSTANDING_DESC">ดอกเบี้ยค้างรับ มาก→น้อย</option>
+              <option value="DUE_ASC">วันครบกำหนด 1→31</option>
+              <option value="START_DESC">เริ่มสัญญา ใหม่→เก่า</option>
+            </select>
+            <button id="btnUserExportLoans" type="button"
+                    class="w-full sm:w-auto border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 rounded-lg px-2.5 py-1.5 font-medium whitespace-nowrap">
+              Export สัญญา (CSV)
+            </button>
+            <button id="btnUserExportTxs" type="button"
+                    class="w-full sm:w-auto border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-lg px-2.5 py-1.5 font-medium whitespace-nowrap">
+              Export ธุรกรรม (CSV)
+            </button>
           </div>
         </div>
-        <div class="w-full overflow-x-auto">
+        <!-- Mobile Card View -->
+        <div id="loanCardList" class="md:hidden divide-y"></div>
+        <!-- Tablet / Desktop Table View -->
+        <div class="hidden md:block w-full overflow-x-auto">
           <table class="w-full text-sm text-left">
             <thead class="bg-slate-50 border-b text-slate-600 whitespace-nowrap">
               <tr>
@@ -477,6 +519,37 @@
               </tr>
             </thead>
             <tbody id="adminLoanTableBody" class="divide-y"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 4. ประวัติการใช้งานระบบ (Audit Log) -->
+      <div class="bg-white rounded-xl shadow overflow-hidden">
+        <div class="p-4 border-b flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div class="font-bold text-slate-900">ประวัติการใช้งานระบบ (Audit Log)</div>
+            <div class="text-xs text-slate-500">แสดง 100 รายการล่าสุด (แท็บ <code>Logs</code>) ว่าใครสร้าง แก้ไข หรือลบข้อมูลอะไร</div>
+          </div>
+          <button id="btnLoadAuditLogs" type="button"
+                  class="bg-slate-800 text-white px-3.5 py-2 rounded-lg text-xs font-semibold hover:bg-slate-700">
+            โหลดประวัติล่าสุด
+          </button>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs text-left">
+            <thead class="bg-slate-50 border-b text-slate-600 whitespace-nowrap">
+              <tr>
+                <th class="p-3">วันเวลา</th>
+                <th class="p-3">ผู้ใช้</th>
+                <th class="p-3">สิทธิ์</th>
+                <th class="p-3">การกระทำ</th>
+                <th class="p-3">รหัสอ้างอิง</th>
+                <th class="p-3">รายละเอียด</th>
+              </tr>
+            </thead>
+            <tbody id="auditLogTableBody" class="divide-y">
+              <tr><td colspan="6" class="p-6 text-center text-slate-400">กด "โหลดประวัติล่าสุด" เพื่อดู Audit Log</td></tr>
+            </tbody>
           </table>
         </div>
       </div>

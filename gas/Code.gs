@@ -10,7 +10,7 @@
  * - CRUD สัญญาเงินกู้ & ธุรกรรม + ป้องกัน Formula Injection + LockService
  */
 
-const ALLOWED_GET_ACTIONS = ['getDashboard', 'getUsers', 'checkConnection'];
+const ALLOWED_GET_ACTIONS = ['getDashboard', 'getUsers', 'checkConnection', 'getAuditLogs'];
 const ALLOWED_POST_ACTIONS = [
   'login',
   'logout',
@@ -31,11 +31,13 @@ const ALLOWED_POST_ACTIONS = [
 ];
 const MAX_PAYLOAD_BYTES = 50000;
 const SESSION_TTL_SECONDS = 21600; // 6 ชั่วโมง
+const USER_AUTH_CACHE_TTL = 300; // 5 นาที (ล้างทันทีเมื่อมีการแก้ไข/ลบ/ลดสิทธิ์ผู้ใช้)
 const MIN_PASSWORD_LENGTH = 8;
 const LOGIN_MAX_FAILS = 5;
 const LOGIN_LOCK_SECONDS = 900; // 15 นาที
 
 const LOAN_HEADERS = ['ID', 'ContractName', 'Principal', 'MonthlyRate', 'DueDay', 'StartDate', 'Status', 'DebtorName', 'OwnerUserId'];
+const LOG_HEADERS = ['Timestamp', 'Env', 'UserId', 'Username', 'Role', 'Action', 'TargetId', 'Detail'];
 const MAX_BATCH_ITEMS = 120;
 const TX_HEADERS = ['ID', 'Env', 'LoanID', 'TxType', 'TxDate', 'PeriodMonth', 'Amount', 'Note', 'RefHash'];
 const USER_HEADERS = ['ID', 'Username', 'PasswordHash', 'Salt', 'DisplayName', 'Role', 'Status', 'CreatedAt'];
@@ -138,10 +140,75 @@ function configError_(message) {
   return err;
 }
 
+function invalidateUserCache_(envTag, userId) {
+  if (!userId) return;
+  try {
+    CacheService.getScriptCache().remove(`uauth_${envTag}_${userId}`);
+  } catch (_) {}
+}
+
+function ensureLogsSheet_(ss) {
+  let logsSheet = ss.getSheetByName('Logs');
+  if (!logsSheet) {
+    logsSheet = ss.insertSheet('Logs');
+    logsSheet.appendRow(LOG_HEADERS);
+    logsSheet.getRange(1, 1, 1, LOG_HEADERS.length).setFontWeight('bold');
+  } else if (logsSheet.getLastRow() === 0) {
+    logsSheet.appendRow(LOG_HEADERS);
+    logsSheet.getRange(1, 1, 1, LOG_HEADERS.length).setFontWeight('bold');
+  }
+  return logsSheet;
+}
+
+function writeAuditLog_(sheetId, envTag, auth, action, targetId, detail) {
+  try {
+    const ss = openSpreadsheet_(sheetId);
+    const logsSheet = ensureLogsSheet_(ss);
+    const nowStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm:ss');
+    logsSheet.appendRow([
+      nowStr,
+      envTag,
+      sanitizeCell_(auth && auth.userId, 40),
+      sanitizeCell_(auth && auth.username, 60),
+      sanitizeCell_(auth && auth.role, 20),
+      sanitizeCell_(action, 40),
+      sanitizeCell_(targetId, 60),
+      sanitizeCell_(detail, 240)
+    ]);
+  } catch (err) {
+    console.error('writeAuditLog_ error:', err);
+  }
+}
+
+function handleGetAuditLogs_(sheetId, envTag) {
+  const ss = openSpreadsheet_(sheetId);
+  const logsSheet = ss.getSheetByName('Logs');
+  if (!logsSheet || logsSheet.getLastRow() <= 1) {
+    return { logs: [] };
+  }
+  const rows = logsSheet.getRange(2, 1, logsSheet.getLastRow() - 1, LOG_HEADERS.length).getValues();
+  const logs = [];
+  for (let i = rows.length - 1; i >= 0 && logs.length < 100; i--) {
+    const r = rows[i];
+    if (String(r[1] || '').toUpperCase() !== envTag) continue;
+    logs.push({
+      timestamp: formatDateCell_(r[0]),
+      env: String(r[1] || ''),
+      userId: String(r[2] || ''),
+      username: String(r[3] || ''),
+      role: String(r[4] || ''),
+      action: String(r[5] || ''),
+      targetId: String(r[6] || ''),
+      detail: String(r[7] || '')
+    });
+  }
+  return { logs };
+}
+
 /**
- * ตรวจสอบสิทธิ์จาก sessionToken (ของผู้ใช้ที่ Login) หรือ Master API Token (สำหรับ Admin Setup)
+ * ตรวจสอบสิทธิ์จาก sessionToken (ของผู้ใช้ที่ Login) หรือ Master API Token (เฉพาะ POST เท่านั้น)
  */
-function authenticateRequest_(paramsOrBody, cfg) {
+function authenticateRequest_(paramsOrBody, cfg, allowMasterToken) {
   const sessionToken = String(paramsOrBody.sessionToken || '').trim();
   const apiToken = String(paramsOrBody.token || '').trim();
 
@@ -156,28 +223,45 @@ function authenticateRequest_(paramsOrBody, cfg) {
       throw unauthorizedError_('เซสชันไม่ตรงกับสภาพแวดล้อมที่เลือก กรุณาเข้าสู่ระบบใหม่');
     }
 
-    const ss = openSpreadsheet_(cfg.sheetId);
-    const usersSheet = ss.getSheetByName('Users');
-    if (!usersSheet || usersSheet.getLastRow() <= 1) {
-      cache.remove(`sess_${sessionToken}`);
-      throw unauthorizedError_('ไม่พบบัญชีผู้ใช้งาน กรุณาเข้าสู่ระบบใหม่');
-    }
-    const userRows = usersSheet.getRange(2, 1, usersSheet.getLastRow() - 1, 7).getValues();
+    const uCacheKey = `uauth_${cfg.envTag}_${session.userId}`;
     let liveUser = null;
-    for (let i = 0; i < userRows.length; i++) {
-      if (String(userRows[i][0]) === session.userId) {
-        liveUser = {
-          userId: String(userRows[i][0]),
-          username: String(userRows[i][1]),
-          displayName: String(userRows[i][4] || userRows[i][1]),
-          role: String(userRows[i][5] || 'USER').toUpperCase(),
-          status: String(userRows[i][6] || 'ACTIVE').toUpperCase()
-        };
-        break;
+    const cachedUser = cache.get(uCacheKey);
+    if (cachedUser) {
+      try {
+        liveUser = JSON.parse(cachedUser);
+      } catch (_) {
+        liveUser = null;
       }
     }
+
+    if (!liveUser) {
+      const ss = openSpreadsheet_(cfg.sheetId);
+      const usersSheet = ss.getSheetByName('Users');
+      if (!usersSheet || usersSheet.getLastRow() <= 1) {
+        cache.remove(`sess_${sessionToken}`);
+        throw unauthorizedError_('ไม่พบบัญชีผู้ใช้งาน กรุณาเข้าสู่ระบบใหม่');
+      }
+      const userRows = usersSheet.getRange(2, 1, usersSheet.getLastRow() - 1, 7).getValues();
+      for (let i = 0; i < userRows.length; i++) {
+        if (String(userRows[i][0]) === session.userId) {
+          liveUser = {
+            userId: String(userRows[i][0]),
+            username: String(userRows[i][1]),
+            displayName: String(userRows[i][4] || userRows[i][1]),
+            role: String(userRows[i][5] || 'USER').toUpperCase(),
+            status: String(userRows[i][6] || 'ACTIVE').toUpperCase()
+          };
+          break;
+        }
+      }
+      if (liveUser && liveUser.status === 'ACTIVE') {
+        cache.put(uCacheKey, JSON.stringify(liveUser), USER_AUTH_CACHE_TTL);
+      }
+    }
+
     if (!liveUser || liveUser.status !== 'ACTIVE') {
       cache.remove(`sess_${sessionToken}`);
+      cache.remove(uCacheKey);
       throw unauthorizedError_('บัญชีผู้ใช้นี้ถูกระงับหรือถูกลบ กรุณาเข้าสู่ระบบใหม่');
     }
 
@@ -191,7 +275,7 @@ function authenticateRequest_(paramsOrBody, cfg) {
     };
   }
 
-  if (apiToken && apiToken === String(cfg.apiToken)) {
+  if (allowMasterToken && apiToken && apiToken === String(cfg.apiToken)) {
     return {
       mode: 'MASTER_TOKEN',
       userId: 'MASTER',
@@ -219,7 +303,8 @@ function doGet(e) {
     }
 
     const cfg = getEnvConfig_(params.env);
-    const auth = authenticateRequest_(params, cfg);
+    // ไม่รับ Master API Token ทาง URL query ของ GET เพื่อป้องกัน Token รั่วใน log
+    const auth = authenticateRequest_(params, cfg, false);
 
     let data;
     switch (action) {
@@ -233,6 +318,10 @@ function doGet(e) {
       case 'checkConnection':
         requireAdmin_(auth);
         data = handleCheckConnection_(cfg.sheetId, cfg.envTag);
+        break;
+      case 'getAuditLogs':
+        requireAdmin_(auth);
+        data = handleGetAuditLogs_(cfg.sheetId, cfg.envTag);
         break;
     }
 
@@ -282,7 +371,7 @@ function doPost(e) {
       return jsonResponse_({ ok: true, code: 'OK', data: {}, message: 'ออกจากระบบเรียบร้อยแล้ว' });
     }
 
-    const auth = authenticateRequest_(body, cfg);
+    const auth = authenticateRequest_(body, cfg, true);
 
     if (!lock.tryLock(10000)) {
       return jsonResponse_({ ok: false, code: 'ERR_BUSY', error: 'ระบบกำลังบันทึกรายการอื่นอยู่ กรุณาลองใหม่' });
@@ -290,73 +379,108 @@ function doPost(e) {
 
     let result;
     let message = 'บันทึกข้อมูลเรียบร้อยแล้ว';
+    let logTarget = '';
+    let logDetail = '';
 
     switch (action) {
       case 'changeMyPassword':
         result = handleChangeMyPassword_(cfg.sheetId, auth, payload);
+        invalidateUserCache_(cfg.envTag, auth.userId);
+        logTarget = auth.userId;
+        logDetail = 'เปลี่ยนรหัสผ่านของตัวเอง';
         message = 'เปลี่ยนรหัสผ่านเรียบร้อยแล้ว';
         break;
       case 'addUser':
         requireAdmin_(auth);
         result = handleAddUser_(cfg.sheetId, payload);
+        logTarget = result.id;
+        logDetail = `เพิ่มผู้ใช้ ${result.username} (${result.role})`;
         message = 'เพิ่มผู้ใช้งานเรียบร้อยแล้ว';
         break;
       case 'updateUser':
         requireAdmin_(auth);
         result = handleUpdateUser_(cfg.sheetId, auth, payload);
+        invalidateUserCache_(cfg.envTag, result.id);
+        logTarget = result.id;
+        logDetail = `อัปเดตผู้ใช้ ${result.displayName} role=${result.role} status=${result.status}`;
         message = 'อัปเดตข้อมูลผู้ใช้งานเรียบร้อยแล้ว';
         break;
       case 'resetUserPassword':
         requireAdmin_(auth);
         result = handleResetUserPassword_(cfg.sheetId, payload);
+        invalidateUserCache_(cfg.envTag, result.id);
+        logTarget = result.id;
+        logDetail = 'รีเซ็ตรหัสผ่านผู้ใช้';
         message = 'รีเซ็ตรหัสผ่านเรียบร้อยแล้ว';
         break;
       case 'deleteUser':
         requireAdmin_(auth);
         result = handleDeleteUser_(cfg.sheetId, auth, payload);
+        invalidateUserCache_(cfg.envTag, result.id);
+        logTarget = result.id;
+        logDetail = 'ลบผู้ใช้งาน';
         message = 'ลบผู้ใช้งานเรียบร้อยแล้ว';
         break;
       case 'addLoan':
         result = handleAddLoan_(cfg.sheetId, payload, auth);
+        logTarget = result.id;
+        logDetail = `สร้างสัญญา ${result.contractName} เงินต้น ${result.principal}`;
         message = 'สร้างสัญญาเงินกู้เรียบร้อยแล้ว';
         break;
       case 'updateLoan':
         result = handleUpdateLoan_(cfg.sheetId, payload, auth);
+        logTarget = result.id;
+        logDetail = `แก้ไขสัญญา ${result.contractName} status=${result.status} owner=${result.ownerUserId}`;
         message = 'อัปเดตข้อมูลสัญญาเรียบร้อยแล้ว';
         break;
       case 'deleteLoan':
         result = handleDeleteLoan_(cfg.sheetId, cfg.envTag, payload, auth);
+        logTarget = result.id;
+        logDetail = `ลบสัญญา (ลบธุรกรรม ${result.deletedTxCount} รายการ)`;
         message = 'ลบสัญญาเรียบร้อยแล้ว';
         break;
       case 'updateLoanStatus':
         result = handleUpdateLoanStatus_(cfg.sheetId, payload, auth);
+        logTarget = payload.loanId || '';
+        logDetail = `เปลี่ยนสถานะเป็น ${payload.status}`;
         message = 'เปลี่ยนสถานะสัญญาเรียบร้อยแล้ว';
         break;
       case 'addTransaction':
         result = handleAddTransaction_(cfg.sheetId, cfg.envTag, payload, auth);
+        logTarget = result.id;
+        logDetail = `${result.txType} สัญญา ${result.loanId} จำนวน ${result.amount}`;
         message = 'บันทึกรายการรับเงินเรียบร้อยแล้ว';
         break;
       case 'addTransactionsBatch':
         result = handleAddTransactionsBatch_(cfg.sheetId, cfg.envTag, payload, auth);
+        logTarget = 'BATCH';
+        logDetail = `บันทึกรับดอกเบี้ยแบบกลุ่ม ${result.count} งวด รวม ${result.total}`;
         message = `บันทึกรับดอกเบี้ย ${result.count} งวดเรียบร้อยแล้ว`;
         break;
       case 'updateTransaction':
         result = handleUpdateTransaction_(cfg.sheetId, cfg.envTag, payload, auth);
+        logTarget = result.id;
+        logDetail = `แก้ไข ${result.txType} สัญญา ${result.loanId} จำนวน ${result.amount}`;
         message = 'แก้ไขรายการธุรกรรมและคำนวณดอกเบี้ยใหม่เรียบร้อยแล้ว';
         break;
       case 'deleteTransaction':
         result = handleDeleteTransaction_(cfg.sheetId, cfg.envTag, payload, auth);
+        logTarget = result.id;
+        logDetail = 'ลบรายการธุรกรรม';
         message = 'ลบรายการธุรกรรมเรียบร้อยแล้ว';
         break;
       case 'initDatabase':
         requireAdmin_(auth);
         result = handleInitDatabase_(cfg.sheetId, cfg.envTag, payload);
+        logTarget = 'SCHEMA';
+        logDetail = result.seeded ? 'ตั้งค่าฐานข้อมูลและนำเข้าข้อมูลเริ่มต้น' : 'เตรียมโครงสร้างฐานข้อมูล';
         message = result.seeded
           ? 'ตั้งค่าฐานข้อมูลและนำเข้าข้อมูลเริ่มต้นเรียบร้อยแล้ว'
           : 'ตรวจสอบและเตรียมโครงสร้างฐานข้อมูลเรียบร้อยแล้ว';
         break;
     }
 
+    writeAuditLog_(cfg.sheetId, cfg.envTag, auth, action, logTarget, logDetail);
     return jsonResponse_({ ok: true, code: 'OK', data: result, message });
   } catch (err) {
     console.error('doPost error:', err);
@@ -1450,19 +1574,20 @@ function handleInitDatabase_(sheetId, envTag, payload) {
 
   ensureLoanColumns_(loansSheet);
   ensureUsersSheetWithDefaultAdmin_(ss);
+  ensureLogsSheet_(ss);
   applyTextFormats_(loansSheet, txSheet);
 
   let seeded = false;
   if (Boolean(payload.seedDemo) && loansSheet.getLastRow() <= 1) {
     const initialLoans = [
-      ['LN-001', 'รายการที่ 1 (สัญญาเงินกู้ 150,000 บ.)', 150000, 0.03, 7, '2567-09-07', 'ACTIVE'],
-      ['LN-002', 'รายการที่ 2 (สัญญาเงินกู้ 50,000 บ.)', 50000, 0.03, 25, '2568-06-25', 'CLOSED'],
-      ['LN-003', 'รายการที่ 3 (สัญญาเงินกู้ 50,000 บ.)', 50000, 0.03, 30, '2568-10-30', 'CLOSED'],
-      ['LN-004', 'รายการที่ 4 (สัญญาเงินกู้ 40,000 บ.)', 40000, 0.03, 25, '2569-02-25', 'CLOSED'],
-      ['LN-005', 'รายการที่ 5 (สัญญาเงินกู้ 30,000 บ.)', 30000, 0.03, 25, '2569-06-25', 'CLOSED'],
-      ['LN-006', 'รายการที่ 6 (สัญญาเงินกู้ 200,000 บ.)', 200000, 0.03, 29, '2569-11-29', 'ACTIVE']
+      ['LN-001', 'รายการที่ 1 (สัญญาเงินกู้ 150,000 บ.)', 150000, 0.03, 7, '2567-09-07', 'ACTIVE', 'พี่ปู', 'USR-001'],
+      ['LN-002', 'รายการที่ 2 (สัญญาเงินกู้ 50,000 บ.)', 50000, 0.03, 25, '2568-06-25', 'CLOSED', 'พี่ปู', 'USR-001'],
+      ['LN-003', 'รายการที่ 3 (สัญญาเงินกู้ 50,000 บ.)', 50000, 0.03, 30, '2568-10-30', 'CLOSED', 'พี่ปู', 'USR-001'],
+      ['LN-004', 'รายการที่ 4 (สัญญาเงินกู้ 40,000 บ.)', 40000, 0.03, 25, '2569-02-25', 'CLOSED', 'พี่ปู', 'USR-001'],
+      ['LN-005', 'รายการที่ 5 (สัญญาเงินกู้ 30,000 บ.)', 30000, 0.03, 25, '2569-06-25', 'CLOSED', 'พี่ปู', 'USR-001'],
+      ['LN-006', 'รายการที่ 6 (สัญญาเงินกู้ 200,000 บ.)', 200000, 0.03, 29, '2569-11-29', 'ACTIVE', 'พี่ปู', 'USR-001']
     ];
-    loansSheet.getRange(2, 1, initialLoans.length, 7).setValues(initialLoans);
+    loansSheet.getRange(2, 1, initialLoans.length, LOAN_HEADERS.length).setValues(initialLoans);
 
     const initialTxs = [
       ['TX-REP001', envTag, 'LN-001', 'REPAYMENT', '2568-07-07', '2568-07', 50000, 'พี่ปูคืนเงินต้นบางส่วน', ''],

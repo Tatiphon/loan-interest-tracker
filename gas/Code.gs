@@ -110,6 +110,14 @@ function formatDateCell_(val) {
   return String(val);
 }
 
+function formatDateTimeCell_(val) {
+  if (!val) return '';
+  if (val instanceof Date) {
+    return Utilities.formatDate(val, Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm:ss');
+  }
+  return String(val);
+}
+
 function validationError_(message) {
   const err = new Error(message);
   err.code = 'ERR_VALIDATION';
@@ -192,7 +200,7 @@ function handleGetAuditLogs_(sheetId, envTag) {
     const r = rows[i];
     if (String(r[1] || '').toUpperCase() !== envTag) continue;
     logs.push({
-      timestamp: formatDateCell_(r[0]),
+      timestamp: formatDateTimeCell_(r[0]),
       env: String(r[1] || ''),
       userId: String(r[2] || ''),
       username: String(r[3] || ''),
@@ -218,8 +226,14 @@ function authenticateRequest_(paramsOrBody, cfg, allowMasterToken) {
     if (!raw) {
       throw unauthorizedError_('เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่');
     }
-    const session = JSON.parse(raw);
-    if (session.envTag !== cfg.envTag) {
+    let session;
+    try {
+      session = JSON.parse(raw);
+    } catch (_) {
+      cache.remove(`sess_${sessionToken}`);
+      throw unauthorizedError_('เซสชันไม่ถูกต้อง กรุณาเข้าสู่ระบบใหม่');
+    }
+    if (!session || session.envTag !== cfg.envTag) {
       throw unauthorizedError_('เซสชันไม่ตรงกับสภาพแวดล้อมที่เลือก กรุณาเข้าสู่ระบบใหม่');
     }
 
@@ -441,8 +455,8 @@ function doPost(e) {
         break;
       case 'updateLoanStatus':
         result = handleUpdateLoanStatus_(cfg.sheetId, payload, auth);
-        logTarget = payload.loanId || '';
-        logDetail = `เปลี่ยนสถานะเป็น ${payload.status}`;
+        logTarget = result.id || payload.loanId || '';
+        logDetail = `เปลี่ยนสถานะเป็น ${result.status}`;
         message = 'เปลี่ยนสถานะสัญญาเรียบร้อยแล้ว';
         break;
       case 'addTransaction':
@@ -846,6 +860,8 @@ function parseFlexDate_(val) {
   const d = Number(m[3]);
   if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
   if (y > 2400) y -= 543;
+  const check = new Date(y, mo - 1, d);
+  if (check.getFullYear() !== y || check.getMonth() !== mo - 1 || check.getDate() !== d) return null;
   return { y, m: mo, d };
 }
 
@@ -1065,10 +1081,10 @@ function handleGetDashboard_(sheetId, envTag, auth) {
       startDate: startParts ? ymdString_(startParts) : formatDateCell_(r[5]),
       repaid,
       balance,
-      currentMonthlyInterest: status === 'CLOSED' ? 0 : balance * monthlyRate,
-      interestAccrued,
-      interestReceived,
-      interestOutstanding: Math.max(0, interestAccrued - interestReceived),
+      currentMonthlyInterest: status === 'CLOSED' ? 0 : Math.round(balance * monthlyRate * 100) / 100,
+      interestAccrued: Math.round(interestAccrued * 100) / 100,
+      interestReceived: Math.round(interestReceived * 100) / 100,
+      interestOutstanding: Math.round(Math.max(0, interestAccrued - interestReceived) * 100) / 100,
       installmentCount: schedule.length,
       schedule,
       paidThisPeriod,
@@ -1133,6 +1149,9 @@ function validateLoanPayload_(payload) {
   }
   if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 31) {
     throw validationError_('วันครบกำหนดชำระต้องอยู่ระหว่างวันที่ 1 - 31');
+  }
+  if (!parseFlexDate_(startDate)) {
+    throw validationError_('รูปแบบวันที่เริ่มสัญญาไม่ถูกต้อง (ต้องเป็น YYYY-MM-DD)');
   }
 
   return { contractName, debtorName, principal, monthlyRate, dueDay, startDate };
@@ -1343,7 +1362,11 @@ function normalizeTxInput_(payload, requireDateParse) {
   if (!dateParts) {
     throw validationError_('รูปแบบวันที่ไม่ถูกต้อง (ต้องเป็น YYYY-MM-DD)');
   }
-  let periodMonth = normPeriod_(sanitizeCell_(payload.periodMonth, 20));
+  const rawPeriod = sanitizeCell_(payload.periodMonth, 20);
+  let periodMonth = normPeriod_(rawPeriod);
+  if (rawPeriod && !/^\d{4}-(0[1-9]|1[0-2])$/.test(periodMonth)) {
+    throw validationError_('รูปแบบงวดเดือนไม่ถูกต้อง (เช่น 2569-12)');
+  }
   if (!periodMonth) periodMonth = `${dateParts.y + 543}-${pad2_(dateParts.m)}`;
   return { txType, amount, txDate: txDateRaw, periodMonth };
 }

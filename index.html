@@ -4,7 +4,20 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ระบบจัดการสัญญาเงินกู้และดอกเบี้ยรับ</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%232563eb'/><text x='50%25' y='56%25' text-anchor='middle' dominant-baseline='middle' font-size='38' font-family='sans-serif' font-weight='bold' fill='white'>฿</text></svg>" />
   <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = { darkMode: 'class' };
+    (function () {
+      try {
+        var saved = localStorage.getItem('lit_theme');
+        var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        if (saved === 'dark' || (!saved && prefersDark)) {
+          document.documentElement.classList.add('dark');
+        }
+      } catch (e) {}
+    })();
+  </script>
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
   <style>
@@ -20,12 +33,227 @@
         font-size: 16px !important;
       }
     }
+
+    /* ==================== DARK MODE ==================== */
+    html.dark {
+      color-scheme: dark;
+    }
+    html.dark body {
+      background-color: #0f172a;
+      color: #e2e8f0;
+    }
+    html.dark .bg-white {
+      background-color: #1e293b;
+    }
+    html.dark .bg-slate-50 {
+      background-color: #0f172a;
+    }
+    html.dark .bg-slate-100 {
+      background-color: #1e293b;
+    }
+    html.dark .bg-slate-200 {
+      background-color: #334155;
+    }
+    html.dark .bg-slate-800 {
+      background-color: #334155;
+    }
+    html.dark .bg-slate-800:hover,
+    html.dark .hover\:bg-slate-700:hover {
+      background-color: #475569;
+    }
+
+    /* Subtle borders & dividers */
+    html.dark .border,
+    html.dark .border-t,
+    html.dark .border-b,
+    html.dark .border-l,
+    html.dark .border-r,
+    html.dark .border-slate-200,
+    html.dark .border-slate-300 {
+      border-color: #334155;
+    }
+    html.dark .divide-y > :not([hidden]) ~ :not([hidden]) {
+      border-color: #334155;
+    }
+
+    /* Text colors */
+    html.dark .text-slate-900 { color: #f8fafc; }
+    html.dark .text-slate-800 { color: #e2e8f0; }
+    html.dark .text-slate-700 { color: #cbd5e1; }
+    html.dark .text-slate-600 { color: #94a3b8; }
+    html.dark .text-slate-500 { color: #94a3b8; }
+    html.dark .text-slate-400 { color: #64748b; }
+
+    /* Accent backgrounds & badges */
+    html.dark .bg-blue-50,
+    html.dark .bg-blue-50\/50 { background-color: rgba(59, 130, 246, 0.14); }
+    html.dark .bg-emerald-50 { background-color: rgba(16, 185, 129, 0.14); }
+    html.dark .bg-emerald-100 { background-color: rgba(16, 185, 129, 0.22); }
+    html.dark .bg-indigo-50 { background-color: rgba(99, 102, 241, 0.16); }
+    html.dark .bg-indigo-100 { background-color: rgba(99, 102, 241, 0.24); }
+    html.dark .bg-amber-50 { background-color: rgba(245, 158, 11, 0.14); }
+    html.dark .bg-amber-100 { background-color: rgba(245, 158, 11, 0.22); }
+    html.dark .bg-orange-100 { background-color: rgba(249, 115, 22, 0.22); }
+    html.dark .bg-rose-50,
+    html.dark .bg-rose-50\/50 { background-color: rgba(244, 63, 94, 0.14); }
+    html.dark .bg-rose-100 { background-color: rgba(244, 63, 94, 0.22); }
+
+    /* Accent borders */
+    html.dark .border-blue-200 { border-color: rgba(96, 165, 250, 0.35); }
+    html.dark .border-emerald-200 { border-color: rgba(52, 211, 153, 0.35); }
+    html.dark .border-amber-200,
+    html.dark .border-amber-300 { border-color: rgba(251, 191, 36, 0.35); }
+    html.dark .border-rose-200 { border-color: rgba(251, 113, 133, 0.35); }
+
+    /* Accent text colors (higher lightness for dark readability) */
+    html.dark .text-blue-600,
+    html.dark .text-blue-700,
+    html.dark .text-blue-800 { color: #93c5fd; }
+    html.dark .text-emerald-700,
+    html.dark .text-emerald-800 { color: #6ee7b7; }
+    html.dark .text-indigo-600,
+    html.dark .text-indigo-700,
+    html.dark .text-indigo-800 { color: #a5b4fc; }
+    html.dark .text-amber-700,
+    html.dark .text-amber-800,
+    html.dark .text-amber-900 { color: #fcd34d; }
+    html.dark .text-orange-800 { color: #fdba74; }
+    html.dark .text-rose-600,
+    html.dark .text-rose-700,
+    html.dark .text-rose-800 { color: #fda4af; }
+
+    /* Hover states */
+    html.dark .hover\:bg-slate-50:hover,
+    html.dark .hover\:bg-slate-100:hover,
+    html.dark .hover\:bg-slate-200\/60:hover { background-color: #334155; }
+    html.dark .hover\:text-slate-800:hover,
+    html.dark .hover\:text-slate-900:hover { color: #f8fafc; }
+    html.dark .hover\:bg-blue-50:hover,
+    html.dark .hover\:bg-blue-100:hover { background-color: rgba(59, 130, 246, 0.25); }
+    html.dark .hover\:bg-emerald-100:hover { background-color: rgba(16, 185, 129, 0.25); }
+    html.dark .hover\:bg-amber-50:hover { background-color: rgba(245, 158, 11, 0.25); }
+    html.dark .hover\:bg-rose-50:hover,
+    html.dark .hover\:bg-rose-100:hover { background-color: rgba(244, 63, 94, 0.25); }
+
+    /* Form controls */
+    html.dark input:not([type="checkbox"]):not([type="radio"]),
+    html.dark select,
+    html.dark textarea {
+      background-color: #0f172a;
+      color: #f1f5f9;
+      border-color: #475569;
+    }
+    html.dark #loginEnvSelect {
+      background-color: rgba(245, 158, 11, 0.16);
+      color: #fde68a;
+      border-color: rgba(251, 191, 36, 0.4);
+    }
+    html.dark input::placeholder,
+    html.dark textarea::placeholder {
+      color: #64748b;
+    }
+    html.dark input:focus,
+    html.dark select:focus,
+    html.dark textarea:focus {
+      outline-color: #60a5fa;
+      border-color: #60a5fa;
+    }
+    html.dark code {
+      background-color: #0f172a;
+      color: #cbd5e1;
+      padding: 1px 4px;
+      border-radius: 4px;
+    }
+
+    /* Shadows tuned for dark background */
+    html.dark .shadow,
+    html.dark .shadow-lg {
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+      border: 1px solid #334155;
+    }
+
+    /* Sticky table header */
+    html.dark thead.bg-slate-50 {
+      background-color: #0f172a;
+    }
+
+    /* Active tab blends smoothly with dark card surface */
+    html.dark .tab-active {
+      background-color: #1e293b;
+      color: #93c5fd;
+      border-color: #334155;
+    }
+
+    /* SweetAlert2 dark mode */
+    html.dark .swal2-container.swal2-backdrop-show,
+    html.dark .swal2-container.swal2-noanimation {
+      background: rgba(2, 6, 23, 0.78) !important;
+    }
+    html.dark .swal2-popup {
+      --swal2-background: #1e293b;
+      --swal2-color: #e2e8f0;
+      background: #1e293b !important;
+      background-color: #1e293b !important;
+      color: #e2e8f0 !important;
+      border: 1px solid #334155 !important;
+      opacity: 1 !important;
+    }
+    html.dark .swal2-title,
+    html.dark .swal2-html-container {
+      color: #e2e8f0 !important;
+    }
+    html.dark .swal2-input,
+    html.dark .swal2-textarea,
+    html.dark .swal2-select {
+      background-color: #0f172a !important;
+      color: #f1f5f9 !important;
+      border-color: #475569 !important;
+    }
+    html.dark .swal2-validation-message {
+      background-color: #3f1d28 !important;
+      color: #fda4af !important;
+    }
+    html.dark .swal2-checkbox {
+      background-color: transparent !important;
+      color: #e2e8f0 !important;
+    }
+    html.dark .swal2-cancel {
+      background-color: #475569 !important;
+      color: #f8fafc !important;
+    }
+    html.dark .swal2-icon.swal2-question {
+      border-color: #60a5fa !important;
+      color: #93c5fd !important;
+    }
+    /* Solid tint inside modal so scrollable text stays crisp */
+    html.dark .swal2-popup .bg-blue-50 {
+      background-color: #172554 !important;
+    }
+    html.dark .swal2-popup .bg-emerald-50 {
+      background-color: #064e3b !important;
+    }
+    html.dark .swal2-popup .bg-rose-50 {
+      background-color: #4c0519 !important;
+    }
+
+    /* Hide harsh horizontal scrollbar on tab bar */
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+    /* Smooth transitions */
+    body, .bg-white, .bg-slate-50, input, select, textarea, button {
+      transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+    }
   </style>
 </head>
 <body class="bg-slate-100 text-slate-800 min-h-screen p-3 sm:p-5 lg:p-6 overflow-x-hidden">
 
   <!-- ==================== LOGIN SCREEN ==================== -->
-  <div id="loginSection" class="max-w-md mx-auto mt-8 bg-white rounded-2xl shadow-lg p-6 md:p-8 space-y-5">
+  <div id="loginSection" class="relative max-w-md mx-auto mt-8 bg-white rounded-2xl shadow-lg p-6 md:p-8 space-y-5">
+    <button id="btnThemeLogin" type="button" title="สลับโหมดมืด/สว่าง" aria-label="สลับโหมดมืด/สว่าง"
+            class="absolute top-4 right-4 border border-slate-300 text-slate-600 hover:bg-slate-100 rounded-lg px-2.5 py-1.5 text-xs font-medium flex items-center gap-1">
+      <span class="theme-icon">🌙</span><span class="theme-label hidden sm:inline">โหมดมืด</span>
+    </button>
     <div class="text-center space-y-1">
       <div class="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-blue-50 text-blue-600 font-bold text-xl mb-1">
         ฿
@@ -94,11 +322,21 @@
         <p id="headerSubtitle" class="text-xs sm:text-sm text-slate-500 mt-0.5">ภาพรวมพอร์ตสัญญาเงินกู้และดอกเบี้ยรับ</p>
       </div>
       <div class="flex flex-col sm:flex-row sm:items-center gap-2.5 w-full md:w-auto border-t md:border-t-0 pt-3 md:pt-0">
-        <div class="text-left sm:text-right sm:mr-1 flex items-center justify-between sm:block">
-          <div id="headerUserName" class="text-sm font-semibold text-slate-800">-</div>
-          <div id="headerUserRole" class="text-xs font-medium text-slate-500">-</div>
+        <div class="text-left sm:text-right sm:mr-1 flex items-center justify-between sm:block gap-2">
+          <div>
+            <div id="headerUserName" class="text-sm font-semibold text-slate-800">-</div>
+            <div id="headerUserRole" class="text-xs font-medium text-slate-500">-</div>
+          </div>
+          <button id="btnThemeHeaderMobile" type="button" title="สลับโหมดมืด/สว่าง" aria-label="สลับโหมดมืด/สว่าง"
+                  class="sm:hidden border border-slate-300 text-slate-700 hover:bg-slate-100 rounded-lg px-2.5 py-1.5 text-xs font-medium whitespace-nowrap flex items-center gap-1 shrink-0">
+            <span class="theme-icon">🌙</span><span class="theme-label">โหมดมืด</span>
+          </button>
         </div>
         <div class="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-2">
+          <button id="btnThemeHeader" type="button" title="สลับโหมดมืด/สว่าง" aria-label="สลับโหมดมืด/สว่าง"
+                  class="hidden sm:inline-flex items-center gap-1 border border-slate-300 text-slate-700 px-3 py-1.5 rounded-lg text-xs font-medium hover:bg-slate-50 whitespace-nowrap text-center">
+            <span class="theme-icon">🌙</span><span class="theme-label">โหมดมืด</span>
+          </button>
           <button id="btnChangeMyPass" type="button"
                   class="border border-slate-300 text-slate-700 px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-lg text-xs font-medium hover:bg-slate-50 whitespace-nowrap text-center">
             เปลี่ยนรหัสผ่าน
@@ -116,13 +354,13 @@
     </div>
 
     <!-- แถบเมนูสลับหน้า (User เห็นเฉพาะ Dashboard / Admin เห็นทั้ง Dashboard และ Admin) -->
-    <div class="flex gap-2 border-b border-slate-200 overflow-x-auto whitespace-nowrap">
+    <div class="flex gap-1.5 sm:gap-2 border-b border-slate-200 overflow-x-auto whitespace-nowrap no-scrollbar">
       <button id="tabBtnDashboard" type="button"
-              class="px-4 py-2 text-sm font-semibold rounded-t-lg bg-white text-blue-700 border border-b-0 border-slate-200 shrink-0">
+              class="tab-active px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold rounded-t-lg bg-white text-blue-700 border border-b-0 border-slate-200 shrink-0">
         ภาพรวม & บันทึกรายการ
       </button>
       <button id="tabBtnAdmin" type="button"
-              class="hidden px-4 py-2 text-sm font-semibold rounded-t-lg text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 shrink-0">
+              class="hidden px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold rounded-t-lg text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 shrink-0">
         จัดการหลังบ้าน (Admin)
       </button>
     </div>
@@ -209,7 +447,7 @@
             </div>
             <div class="min-w-0">
               <label class="block text-xs font-medium mb-1">ยอดเงิน (บาท)</label>
-              <input id="txAmount" type="number" step="0.01" min="1" required placeholder="เช่น 3000"
+              <input id="txAmount" type="number" step="0.01" min="0.01" required placeholder="เช่น 3000"
                      class="w-full border rounded-lg px-3 py-2 text-sm" />
             </div>
             <div class="min-w-0">
@@ -260,7 +498,7 @@
             </div>
             <div class="min-w-0">
               <label class="block text-xs font-medium mb-1">ดอกเบี้ยต่อเดือน (%)</label>
-              <input id="loanRatePct" type="number" step="0.1" min="0.1" max="100" value="3" required
+              <input id="loanRatePct" type="number" step="0.01" min="0.01" max="100" value="3" required
                      class="w-full border rounded-lg px-3 py-2 text-sm" />
             </div>
             <div class="min-w-0">

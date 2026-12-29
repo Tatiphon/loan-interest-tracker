@@ -169,8 +169,8 @@ function attachThaiDate(input) {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.title = 'เลือกจากปฏิทิน';
-  btn.className = 'absolute inset-y-0 right-0 px-2.5 text-slate-500 hover:text-slate-800';
-  btn.textContent = '📅';
+  btn.className = 'absolute inset-y-0 right-0 px-2.5 flex items-center text-slate-500 hover:text-slate-800';
+  btn.innerHTML = '<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>';
   wrap.append(btn, picker);
 
   const fire = () => input.dispatchEvent(new Event('change', { bubbles: true }));
@@ -229,10 +229,72 @@ function saveSession(env, sessionToken, user) {
   sessionStorage.setItem('loan_app_session', JSON.stringify({ env, sessionToken, user }));
 }
 
+function isDarkMode() {
+  return document.documentElement.classList.contains('dark');
+}
+
+function updateThemeButtons() {
+  const dark = isDarkMode();
+  document.querySelectorAll('.theme-icon').forEach(el => {
+    el.textContent = dark ? '☀️' : '🌙';
+  });
+  document.querySelectorAll('.theme-label').forEach(el => {
+    el.textContent = dark ? 'โหมดสว่าง' : 'โหมดมืด';
+  });
+}
+
+function applyTheme(dark, persist = true) {
+  document.documentElement.classList.toggle('dark', Boolean(dark));
+  if (persist) {
+    try { localStorage.setItem('lit_theme', dark ? 'dark' : 'light'); } catch (_) {}
+  }
+  updateThemeButtons();
+  if (typeof monthlyChartInstance !== 'undefined' && monthlyChartInstance) {
+    const tickColor = dark ? '#cbd5e1' : '#475569';
+    const gridColor = dark ? 'rgba(148, 163, 184, 0.16)' : 'rgba(148, 163, 184, 0.25)';
+    monthlyChartInstance.options.plugins.legend.labels.color = tickColor;
+    monthlyChartInstance.options.scales.x.ticks.color = tickColor;
+    monthlyChartInstance.options.scales.y.ticks.color = tickColor;
+    monthlyChartInstance.options.scales.y.grid.color = gridColor;
+    const colors = dark
+      ? ['rgba(129, 140, 248, 0.8)', 'rgba(52, 211, 153, 0.82)', 'rgba(96, 165, 250, 0.82)']
+      : ['rgba(99, 102, 241, 0.75)', 'rgba(16, 185, 129, 0.8)', 'rgba(59, 130, 246, 0.8)'];
+    monthlyChartInstance.data.datasets.forEach((ds, i) => {
+      if (colors[i]) ds.backgroundColor = colors[i];
+    });
+    monthlyChartInstance.update('none');
+  }
+}
+
+function toggleTheme() {
+  applyTheme(!isDarkMode(), true);
+}
+
 function clearSession() {
   appState.sessionToken = '';
   appState.user = null;
+  appState.loans = [];
+  appState.transactions = [];
+  appState.transactionsCount = 0;
+  appState.users = [];
+  appState.loadedOnce = false;
+  appState.txPage = 1;
   sessionStorage.removeItem('loan_app_session');
+
+  if (typeof monthlyChartInstance !== 'undefined' && monthlyChartInstance) {
+    monthlyChartInstance.destroy();
+    monthlyChartInstance = null;
+  }
+  ['loanTableBody', 'loanCardList', 'txTableBody', 'adminUserTableBody', 'adminLoanTableBody', 'dueAlertList'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.innerHTML = '';
+  });
+  const auditBody = document.getElementById('auditLogTableBody');
+  if (auditBody) {
+    auditBody.innerHTML = '<tr><td colspan="6" class="p-6 text-center text-slate-400">กด "โหลดประวัติล่าสุด" เพื่อดู Audit Log</td></tr>';
+  }
+  const dueBox = document.getElementById('dueAlertBox');
+  if (dueBox) dueBox.classList.add('hidden');
 }
 
 function restoreSession() {
@@ -263,8 +325,8 @@ function applyRoleUI() {
   const envBadge = document.getElementById('headerEnvBadge');
   envBadge.textContent = env === 'production' ? 'PRODUCTION' : 'UAT';
   envBadge.className = env === 'production'
-    ? 'px-2 py-0.5 rounded text-xs font-bold bg-emerald-100 text-emerald-800'
-    : 'px-2 py-0.5 rounded text-xs font-bold bg-amber-100 text-amber-800';
+    ? 'px-2 py-0.5 rounded text-xs font-bold bg-emerald-100 text-emerald-800 shrink-0'
+    : 'px-2 py-0.5 rounded text-xs font-bold bg-amber-100 text-amber-800 shrink-0';
 
   document.getElementById('headerSubtitle').textContent = adminMode
     ? 'โหมดผู้ดูแลระบบ — จัดการสัญญา ผู้ใช้งาน และการเชื่อมต่อ Google Sheets'
@@ -308,11 +370,11 @@ function switchTab(tab) {
 
   const adminMode = isAdmin();
   if (isDash) {
-    btnDash.className = 'px-4 py-2 text-sm font-semibold rounded-t-lg bg-white text-blue-700 border border-b-0 border-slate-200';
-    btnAdmin.className = `${adminMode ? '' : 'hidden '}px-4 py-2 text-sm font-semibold rounded-t-lg text-slate-600 hover:text-slate-900 hover:bg-slate-200/60`;
+    btnDash.className = 'tab-active px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold rounded-t-lg bg-white text-blue-700 border border-b-0 border-slate-200 shrink-0';
+    btnAdmin.className = `${adminMode ? '' : 'hidden '}px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold rounded-t-lg text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 shrink-0`;
   } else {
-    btnAdmin.className = 'px-4 py-2 text-sm font-semibold rounded-t-lg bg-white text-blue-700 border border-b-0 border-slate-200';
-    btnDash.className = 'px-4 py-2 text-sm font-semibold rounded-t-lg text-slate-600 hover:text-slate-900 hover:bg-slate-200/60';
+    btnAdmin.className = 'tab-active px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold rounded-t-lg bg-white text-blue-700 border border-b-0 border-slate-200 shrink-0';
+    btnDash.className = 'px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold rounded-t-lg text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 shrink-0';
     loadUsers();
   }
 }
@@ -321,7 +383,7 @@ async function callAPI(action, payload = {}, options = {}) {
   const env = options.env || getActiveEnv();
   const url = getGasUrl(env);
   const sessionToken = options.skipAuth ? '' : appState.sessionToken;
-  const masterToken = getMasterToken(env);
+  const masterToken = options.skipAuth ? '' : getMasterToken(env);
 
   if (!url || !url.startsWith('https://') || url.includes('REPLACE_WITH_')) {
     throw new Error(`กรุณาใส่ Web App URL ของโหมด ${env.toUpperCase()} ในตั้งค่าเชื่อมต่อ (หรือ config.js) ก่อนใช้งาน`);
@@ -455,7 +517,7 @@ function renderDueAlerts() {
   const periodSpan = document.getElementById('dueAlertPeriod');
 
   const currentPeriod = appState.currentPeriod || defaultThaiPeriod;
-  periodSpan.textContent = currentPeriod;
+  periodSpan.textContent = fmtPeriodTh(currentPeriod);
 
   const todayDay = new Date().getDate();
   const pendingLoans = appState.loans.filter(l => l.status === 'ACTIVE' && !l.paidThisPeriod && l.currentMonthlyInterest > 0);
@@ -1147,8 +1209,8 @@ function populateTxLoanSelect() {
     list.forEach(item => {
       const opt = document.createElement('option');
       opt.value = item.id;
-      const closedTag = item.status === 'CLOSED' ? ' [ปิดยอดแล้ว]' : '';
-      opt.textContent = `${item.id} - ${item.contractName}${item.debtorName ? ' · ' + item.debtorName : ''} (คงเหลือ ${fmtNum(item.balance)} บ.)${closedTag}`;
+      const closedTag = item.status === 'CLOSED' ? '[ปิดยอดแล้ว] ' : '';
+      opt.textContent = `${closedTag}${item.id} - ${item.contractName}${item.debtorName ? ' · ' + item.debtorName : ''} (คงเหลือ ${fmtNum(item.balance)} บ.)`;
       select.appendChild(opt);
     });
     if ([...select.options].some(o => o.value === prevSelected)) {
@@ -1212,6 +1274,10 @@ function renderMonthlyChart() {
     monthlyChartInstance = null;
   }
 
+  const dark = isDarkMode();
+  const tickColor = dark ? '#cbd5e1' : '#475569';
+  const gridColor = dark ? 'rgba(148, 163, 184, 0.16)' : 'rgba(148, 163, 184, 0.25)';
+
   monthlyChartInstance = new Chart(canvas, {
     type: 'bar',
     data: {
@@ -1220,19 +1286,19 @@ function renderMonthlyChart() {
         {
           label: 'ดอกเบี้ยตามสัญญา',
           data: labels.length ? scheduledData : [0],
-          backgroundColor: 'rgba(99, 102, 241, 0.75)',
+          backgroundColor: dark ? 'rgba(129, 140, 248, 0.8)' : 'rgba(99, 102, 241, 0.75)',
           borderRadius: 4
         },
         {
           label: 'ดอกเบี้ยรับจริง',
           data: labels.length ? interestData : [0],
-          backgroundColor: 'rgba(16, 185, 129, 0.8)',
+          backgroundColor: dark ? 'rgba(52, 211, 153, 0.82)' : 'rgba(16, 185, 129, 0.8)',
           borderRadius: 4
         },
         {
           label: 'เงินต้นรับคืน',
           data: labels.length ? repaymentData : [0],
-          backgroundColor: 'rgba(59, 130, 246, 0.8)',
+          backgroundColor: dark ? 'rgba(96, 165, 250, 0.82)' : 'rgba(59, 130, 246, 0.8)',
           borderRadius: 4
         }
       ]
@@ -1242,7 +1308,7 @@ function renderMonthlyChart() {
       maintainAspectRatio: false,
       interaction: { mode: 'index', intersect: false },
       plugins: {
-        legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } },
+        legend: { position: 'bottom', labels: { color: tickColor, boxWidth: 12, font: { size: 11 } } },
         tooltip: {
           callbacks: {
             label: ctx => `${ctx.dataset.label}: ${fmtNum(ctx.parsed.y)} บาท`
@@ -1250,8 +1316,8 @@ function renderMonthlyChart() {
         }
       },
       scales: {
-        x: { grid: { display: false }, ticks: { font: { size: 11 } } },
-        y: { beginAtZero: true, ticks: { font: { size: 11 }, callback: v => fmtNum(v) } }
+        x: { grid: { display: false }, ticks: { color: tickColor, font: { size: 11 } } },
+        y: { beginAtZero: true, grid: { color: gridColor }, ticks: { color: tickColor, font: { size: 11 }, callback: v => fmtNum(v) } }
       }
     }
   });
@@ -1287,7 +1353,7 @@ async function loadDashboard() {
     const res = await callAPI('getDashboard', {}, { method: 'GET' });
     renderAll(res.data);
   } catch (err) {
-    Swal.fire({ icon: 'warning', title: 'แจ้งเตือน', text: escapeHtml(err.message) });
+    Swal.fire({ icon: 'warning', title: 'แจ้งเตือน', text: err.message });
   } finally {
     setDashboardLoading(false);
     btn.disabled = false;
@@ -1371,7 +1437,7 @@ async function toggleStatus(loanId, nextStatus) {
     await Swal.fire({ icon: 'success', title: 'สำเร็จ', text: res.message });
     await loadDashboard();
   } catch (err) {
-    Swal.fire({ icon: 'error', title: 'อัปเดตไม่สำเร็จ', text: escapeHtml(err.message) });
+    Swal.fire({ icon: 'error', title: 'อัปเดตไม่สำเร็จ', text: err.message });
   }
 }
 
@@ -1646,7 +1712,7 @@ function printLoanStatement(loan, txs) {
       <td class="num">${fmtNum(x.principalBase)}</td>
       <td class="num">${fmtNum(x.interest)}</td>
       <td class="num">${fmtNum(x.received)}</td>
-      <td class="ctr">${x.status === 'PAID' ? 'รับแล้ว' : x.status === 'PARTIAL' ? 'รับบางส่วน' : x.status === 'OVERDUE' ? 'ค้างรับ' : 'ยังไม่ถึงกำหนด'}</td>
+      <td class="ctr">${x.status === 'PAID' ? 'รับแล้ว' : x.status === 'PARTIAL' ? 'รับบางส่วน' : 'ยังไม่รับ'}</td>
     </tr>`).join('') || '<tr><td colspan="6" class="ctr muted">ไม่มีงวดดอกเบี้ย</td></tr>';
 
   const txRows = (txs || []).map(t => `
@@ -1786,7 +1852,7 @@ async function deleteTransaction(tx) {
     await Swal.fire({ icon: 'success', title: 'ลบสำเร็จ', text: res.message });
     await loadDashboard();
   } catch (err) {
-    Swal.fire({ icon: 'error', title: 'ลบไม่สำเร็จ', text: escapeHtml(err.message) });
+    Swal.fire({ icon: 'error', title: 'ลบไม่สำเร็จ', text: err.message });
   }
 }
 
@@ -1825,12 +1891,21 @@ async function openAddUserModal() {
     showCancelButton: true,
     confirmButtonText: 'สร้างผู้ใช้',
     cancelButtonText: 'ยกเลิก',
-    preConfirm: () => ({
-      username: document.getElementById('swalNewUsername').value.trim(),
-      displayName: document.getElementById('swalNewDisplayName').value.trim(),
-      password: document.getElementById('swalNewPassword').value,
-      role: document.getElementById('swalNewRole').value
-    })
+    preConfirm: () => {
+      const username = document.getElementById('swalNewUsername').value.trim().toLowerCase();
+      const displayName = document.getElementById('swalNewDisplayName').value.trim();
+      const password = document.getElementById('swalNewPassword').value;
+      const role = document.getElementById('swalNewRole').value;
+      if (!/^[a-z0-9_.-]{3,32}$/.test(username)) {
+        Swal.showValidationMessage('Username ต้องเป็นภาษาอังกฤษ/ตัวเลข 3-32 ตัวอักษร');
+        return false;
+      }
+      if (password.length < 8) {
+        Swal.showValidationMessage('รหัสผ่านต้องมีอย่างน้อย 8 ตัวอักษร');
+        return false;
+      }
+      return { username, displayName, password, role };
+    }
   });
   if (!formValues) return;
 
@@ -1839,7 +1914,7 @@ async function openAddUserModal() {
     await Swal.fire({ icon: 'success', title: 'สำเร็จ', text: res.message });
     await loadUsers();
   } catch (err) {
-    Swal.fire({ icon: 'error', title: 'เพิ่มผู้ใช้ไม่สำเร็จ', text: escapeHtml(err.message) });
+    Swal.fire({ icon: 'error', title: 'เพิ่มผู้ใช้ไม่สำเร็จ', text: err.message });
   }
 }
 
@@ -1871,12 +1946,19 @@ async function openEditUserModal(u) {
     showCancelButton: true,
     confirmButtonText: 'บันทึก',
     cancelButtonText: 'ยกเลิก',
-    preConfirm: () => ({
-      userId: u.id,
-      displayName: document.getElementById('swalEditDisplayName').value.trim(),
-      role: document.getElementById('swalEditRole').value,
-      status: document.getElementById('swalEditUserStatus').value
-    })
+    preConfirm: () => {
+      const displayName = document.getElementById('swalEditDisplayName').value.trim();
+      if (!displayName) {
+        Swal.showValidationMessage('กรุณากรอกชื่อที่แสดง');
+        return false;
+      }
+      return {
+        userId: u.id,
+        displayName,
+        role: document.getElementById('swalEditRole').value,
+        status: document.getElementById('swalEditUserStatus').value
+      };
+    }
   });
   if (!formValues) return;
 
@@ -1885,7 +1967,7 @@ async function openEditUserModal(u) {
     await Swal.fire({ icon: 'success', title: 'สำเร็จ', text: res.message });
     await loadUsers();
   } catch (err) {
-    Swal.fire({ icon: 'error', title: 'อัปเดตไม่สำเร็จ', text: escapeHtml(err.message) });
+    Swal.fire({ icon: 'error', title: 'อัปเดตไม่สำเร็จ', text: err.message });
   }
 }
 
@@ -1894,6 +1976,7 @@ async function openResetPasswordModal(u) {
     title: `ตั้งรหัสผ่านใหม่ให้ ${escapeHtml(u.username)}`,
     input: 'password',
     inputPlaceholder: 'กรอกรหัสผ่านใหม่ (อย่างน้อย 8 ตัวอักษร)',
+    inputValidator: val => (!val || val.length < 8) ? 'รหัสผ่านใหม่ต้องมีอย่างน้อย 8 ตัวอักษร' : undefined,
     showCancelButton: true,
     confirmButtonText: 'บันทึกรหัสผ่าน',
     cancelButtonText: 'ยกเลิก'
@@ -1904,7 +1987,7 @@ async function openResetPasswordModal(u) {
     const res = await callAPI('resetUserPassword', { userId: u.id, newPassword });
     await Swal.fire({ icon: 'success', title: 'สำเร็จ', text: res.message });
   } catch (err) {
-    Swal.fire({ icon: 'error', title: 'ตั้งรหัสผ่านไม่สำเร็จ', text: escapeHtml(err.message) });
+    Swal.fire({ icon: 'error', title: 'ตั้งรหัสผ่านไม่สำเร็จ', text: err.message });
   }
 }
 
@@ -1925,7 +2008,7 @@ async function deleteUser(u) {
     await Swal.fire({ icon: 'success', title: 'ลบสำเร็จ', text: res.message });
     await loadUsers();
   } catch (err) {
-    Swal.fire({ icon: 'error', title: 'ลบไม่สำเร็จ', text: escapeHtml(err.message) });
+    Swal.fire({ icon: 'error', title: 'ลบไม่สำเร็จ', text: err.message });
   }
 }
 
@@ -1964,7 +2047,7 @@ async function openEditLoanModal(loan) {
           </div>
           <div>
             <label class="block text-xs font-medium mb-1">ดอกเบี้ย/เดือน (%)</label>
-            <input id="swalRatePct" type="number" step="0.1" min="0.1" max="100" class="w-full border rounded-lg px-3 py-2" value="${(Number(loan.monthlyRate) * 100).toFixed(2)}" />
+            <input id="swalRatePct" type="number" step="0.01" min="0.01" max="100" class="w-full border rounded-lg px-3 py-2" value="${(Number(loan.monthlyRate) * 100).toFixed(2)}" />
           </div>
         </div>
         <div class="grid grid-cols-2 gap-2">
@@ -2020,7 +2103,7 @@ async function openEditLoanModal(loan) {
     await Swal.fire({ icon: 'success', title: 'อัปเดตสำเร็จ', text: res.message });
     await loadDashboard();
   } catch (err) {
-    Swal.fire({ icon: 'error', title: 'อัปเดตไม่สำเร็จ', text: escapeHtml(err.message) });
+    Swal.fire({ icon: 'error', title: 'อัปเดตไม่สำเร็จ', text: err.message });
   }
 }
 
@@ -2047,7 +2130,7 @@ async function deleteLoan(loan) {
     await Swal.fire({ icon: 'success', title: 'ลบสำเร็จ', text: res.message });
     await loadDashboard();
   } catch (err) {
-    Swal.fire({ icon: 'error', title: 'ลบไม่สำเร็จ', text: escapeHtml(err.message) });
+    Swal.fire({ icon: 'error', title: 'ลบไม่สำเร็จ', text: err.message });
   }
 }
 
@@ -2070,12 +2153,18 @@ async function initDatabase(seedDemo) {
     await loadDashboard();
     await loadUsers();
   } catch (err) {
-    Swal.fire({ icon: 'error', title: 'ดำเนินการไม่สำเร็จ', text: escapeHtml(err.message) });
+    Swal.fire({ icon: 'error', title: 'ดำเนินการไม่สำเร็จ', text: err.message });
   }
 }
 
 function downloadCsv(filename, headers, rows) {
-  const escapeCsv = val => `"${String(val ?? '').replace(/"/g, '""')}"`;
+  const escapeCsv = val => {
+    let s = String(val ?? '');
+    if (typeof val !== 'number' && /^[=+\-@\t\r]/.test(s)) {
+      s = "'" + s;
+    }
+    return `"${s.replace(/"/g, '""')}"`;
+  };
   const lines = [
     headers.map(escapeCsv).join(','),
     ...rows.map(r => r.map(escapeCsv).join(','))
@@ -2135,7 +2224,7 @@ document.getElementById('loginForm').addEventListener('submit', async (e) => {
     applyRoleUI();
     await loadDashboard();
   } catch (err) {
-    Swal.fire({ icon: 'error', title: 'เข้าสู่ระบบไม่สำเร็จ', text: escapeHtml(err.message) });
+    Swal.fire({ icon: 'error', title: 'เข้าสู่ระบบไม่สำเร็จ', text: err.message });
   } finally {
     btn.disabled = false;
     btn.textContent = 'เข้าสู่ระบบ';
@@ -2182,10 +2271,19 @@ document.getElementById('btnChangeMyPass').addEventListener('click', async () =>
     showCancelButton: true,
     confirmButtonText: 'บันทึกรหัสผ่าน',
     cancelButtonText: 'ยกเลิก',
-    preConfirm: () => ({
-      oldPassword: document.getElementById('swalOldPass').value,
-      newPassword: document.getElementById('swalMyNewPass').value
-    })
+    preConfirm: () => {
+      const oldPassword = document.getElementById('swalOldPass').value;
+      const newPassword = document.getElementById('swalMyNewPass').value;
+      if (!oldPassword) {
+        Swal.showValidationMessage('กรุณากรอกรหัสผ่านเดิม');
+        return false;
+      }
+      if (newPassword.length < 8) {
+        Swal.showValidationMessage('รหัสผ่านใหม่ต้องมีอย่างน้อย 8 ตัวอักษร');
+        return false;
+      }
+      return { oldPassword, newPassword };
+    }
   });
   if (!formValues) return;
 
@@ -2193,7 +2291,7 @@ document.getElementById('btnChangeMyPass').addEventListener('click', async () =>
     const res = await callAPI('changeMyPassword', formValues);
     await Swal.fire({ icon: 'success', title: 'สำเร็จ', text: res.message });
   } catch (err) {
-    Swal.fire({ icon: 'error', title: 'เปลี่ยนรหัสผ่านไม่สำเร็จ', text: escapeHtml(err.message) });
+    Swal.fire({ icon: 'error', title: 'เปลี่ยนรหัสผ่านไม่สำเร็จ', text: err.message });
   }
 });
 
@@ -2205,6 +2303,14 @@ document.getElementById('btnSaveGasUrls').addEventListener('click', () => {
   const prodUrl = document.getElementById('adminUrlProd').value.trim();
   const token = document.getElementById('adminMasterToken').value.trim();
 
+  if (uatUrl && !uatUrl.startsWith('https://')) {
+    Swal.fire({ icon: 'warning', title: 'URL ของ UAT ไม่ถูกต้อง', text: 'กรุณากรอก URL ที่ขึ้นต้นด้วย https://' });
+    return;
+  }
+  if (prodUrl && !prodUrl.startsWith('https://')) {
+    Swal.fire({ icon: 'warning', title: 'URL ของ Production ไม่ถูกต้อง', text: 'กรุณากรอก URL ที่ขึ้นต้นด้วย https://' });
+    return;
+  }
   if (uatUrl) localStorage.setItem('gas_url_uat', uatUrl);
   if (prodUrl) localStorage.setItem('gas_url_production', prodUrl);
   if (token) sessionStorage.setItem(`api_token_${getActiveEnv()}`, token);
@@ -2256,7 +2362,7 @@ if (chartRangeEl) chartRangeEl.addEventListener('change', renderMonthlyChart);
 document.getElementById('filterTxLoan').addEventListener('change', () => { appState.txPage = 1; renderTransactionTable(); });
 document.getElementById('syncFilterLoan').addEventListener('change', (e) => {
   appState.txPage = 1;
-  document.getElementById('filterTxLoan').value = e.target.checked ? document.getElementById('txLoanId').value : 'ALL';
+  document.getElementById('filterTxLoan').value = e.target.checked ? (document.getElementById('txLoanId').value || 'ALL') : 'ALL';
   renderTransactionTable();
 });
 document.getElementById('filterTxType').addEventListener('change', () => { appState.txPage = 1; renderTransactionTable(); });
@@ -2346,8 +2452,10 @@ document.getElementById('txForm').addEventListener('submit', async (e) => {
   try {
     const txDateIso = readDateField('txDate');
     if (!txDateIso) throw new Error('กรุณากรอกวันที่รับเงินให้ถูกต้อง เช่น 07/12/2568');
+    const selectedLoanId = document.getElementById('txLoanId').value;
+    if (!selectedLoanId) throw new Error('กรุณาเลือกสัญญาเงินกู้ (หรือติ๊ก "แสดงสัญญาที่ปิดยอดแล้ว")');
     const payload = {
-      loanId: document.getElementById('txLoanId').value,
+      loanId: selectedLoanId,
       txType: document.getElementById('txType').value,
       amount: Number(document.getElementById('txAmount').value),
       txDate: txDateIso,
@@ -2367,7 +2475,7 @@ document.getElementById('txForm').addEventListener('submit', async (e) => {
     document.getElementById('txNote').value = '';
     await loadDashboard();
   } catch (err) {
-    Swal.fire({ icon: 'error', title: 'บันทึกไม่สำเร็จ', text: escapeHtml(err.message) });
+    Swal.fire({ icon: 'error', title: 'บันทึกไม่สำเร็จ', text: err.message });
   } finally {
     btn.disabled = false;
     btn.textContent = 'บันทึกรายการรับเงิน';
@@ -2403,12 +2511,18 @@ document.getElementById('loanForm').addEventListener('submit', async (e) => {
     writeDateField('loanStartDate', todayStr);
     await loadDashboard();
   } catch (err) {
-    Swal.fire({ icon: 'error', title: 'สร้างสัญญาไม่สำเร็จ', text: escapeHtml(err.message) });
+    Swal.fire({ icon: 'error', title: 'สร้างสัญญาไม่สำเร็จ', text: err.message });
   } finally {
     btn.disabled = false;
     btn.textContent = 'สร้างสัญญาใหม่';
   }
 });
+
+['btnThemeLogin', 'btnThemeHeader', 'btnThemeHeaderMobile'].forEach(id => {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener('click', toggleTheme);
+});
+updateThemeButtons();
 
 document.getElementById('btnRefresh').addEventListener('click', loadDashboard);
 

@@ -191,7 +191,13 @@
           <h2 class="text-base font-bold text-slate-900">บันทึกรับดอกเบี้ย / คืนเงินต้น</h2>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div class="sm:col-span-2 min-w-0">
-              <label class="block text-xs font-medium mb-1">เลือกสัญญา</label>
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <label for="txLoanId" class="block text-xs font-medium">เลือกสัญญา</label>
+                <label class="inline-flex items-center gap-1.5 text-[11px] text-slate-500 cursor-pointer select-none">
+                  <input id="txShowClosedLoans" type="checkbox" class="rounded border-slate-300" />
+                  แสดงสัญญาที่ปิดยอดแล้ว
+                </label>
+              </div>
               <select id="txLoanId" required class="w-full max-w-full min-w-0 border rounded-lg px-3 py-2 text-sm bg-white"></select>
             </div>
             <div class="min-w-0">

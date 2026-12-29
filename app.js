@@ -507,7 +507,13 @@ function renderDueAlerts() {
     btn.className = 'w-full sm:w-auto shrink-0 bg-blue-600 text-white text-xs px-3 py-2 sm:py-1.5 rounded-lg hover:bg-blue-700 whitespace-nowrap';
     btn.textContent = 'บันทึกรับดอกเบี้ย';
     btn.addEventListener('click', () => {
-      document.getElementById('txLoanId').value = item.id;
+      const sel = document.getElementById('txLoanId');
+      if (![...sel.options].some(o => o.value === item.id)) {
+        const chk = document.getElementById('txShowClosedLoans');
+        if (chk) chk.checked = true;
+        populateTxLoanSelect();
+      }
+      sel.value = item.id;
       document.getElementById('txType').value = 'INTEREST';
       suggestTxAmount();
       document.getElementById('txForm').scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -1093,19 +1099,11 @@ function renderAll(data) {
   document.getElementById('kpiReceivedSub').textContent = `บันทึกรับจริง ${fmtNum(totalRecInt)} · ค้างรับ ${fmtNum(totalOutInt)} บาท`;
   document.getElementById('kpiActiveCount').textContent = `${activeCount} สัญญา`;
 
-  const select = document.getElementById('txLoanId');
   const filterSelect = document.getElementById('filterTxLoan');
   const prevFilter = filterSelect.value;
 
-  select.innerHTML = '';
   filterSelect.innerHTML = '<option value="ALL">ทุกสัญญา</option>';
-
   loans.forEach(item => {
-    const opt = document.createElement('option');
-    opt.value = item.id;
-    opt.textContent = `${item.id} - ${item.contractName}${item.debtorName ? ' · ' + item.debtorName : ''} (คงเหลือ ${fmtNum(item.balance)} บ.)`;
-    select.appendChild(opt);
-
     const fOpt = document.createElement('option');
     fOpt.value = item.id;
     fOpt.textContent = `${item.id} - ${item.contractName}${item.debtorName ? ' · ' + item.debtorName : ''}`;
@@ -1116,11 +1114,54 @@ function renderAll(data) {
     filterSelect.value = prevFilter;
   }
 
+  populateTxLoanSelect();
   renderDueAlerts();
   renderMonthlyChart();
   renderLoanTable();
   renderTransactionTable();
   renderAdminPanel();
+  suggestTxAmount();
+}
+
+function populateTxLoanSelect() {
+  const select = document.getElementById('txLoanId');
+  const toggle = document.getElementById('txShowClosedLoans');
+  if (!select) return;
+  const showClosed = Boolean(toggle && toggle.checked);
+  const prevSelected = select.value;
+
+  const list = showClosed
+    ? appState.loans
+    : appState.loans.filter(item => item.status === 'ACTIVE');
+
+  select.innerHTML = '';
+  if (list.length === 0) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = showClosed
+      ? 'ยังไม่มีสัญญาเงินกู้'
+      : 'ไม่มีสัญญาที่กำลังดำเนินการ (ติ๊ก "แสดงสัญญาที่ปิดยอดแล้ว")';
+    select.appendChild(opt);
+    select.value = '';
+  } else {
+    list.forEach(item => {
+      const opt = document.createElement('option');
+      opt.value = item.id;
+      const closedTag = item.status === 'CLOSED' ? ' [ปิดยอดแล้ว]' : '';
+      opt.textContent = `${item.id} - ${item.contractName}${item.debtorName ? ' · ' + item.debtorName : ''} (คงเหลือ ${fmtNum(item.balance)} บ.)${closedTag}`;
+      select.appendChild(opt);
+    });
+    if ([...select.options].some(o => o.value === prevSelected)) {
+      select.value = prevSelected;
+    }
+  }
+
+  const syncChk = document.getElementById('syncFilterLoan');
+  if (syncChk && syncChk.checked) {
+    document.getElementById('filterTxLoan').value = select.value || 'ALL';
+    appState.txPage = 1;
+    renderTransactionTable();
+  }
   suggestTxAmount();
 }
 
@@ -2178,10 +2219,12 @@ document.getElementById('txLoanId').addEventListener('change', () => {
   suggestTxAmount();
   const sync = document.getElementById('syncFilterLoan');
   if (sync && sync.checked) {
-    document.getElementById('filterTxLoan').value = document.getElementById('txLoanId').value;
+    document.getElementById('filterTxLoan').value = document.getElementById('txLoanId').value || 'ALL';
     renderTransactionTable();
   }
 });
+const txShowClosedEl = document.getElementById('txShowClosedLoans');
+if (txShowClosedEl) txShowClosedEl.addEventListener('change', populateTxLoanSelect);
 document.getElementById('txType').addEventListener('change', suggestTxAmount);
 document.getElementById('txDate').addEventListener('change', () => {
   if (document.getElementById('txType').value === 'REPAYMENT') {
